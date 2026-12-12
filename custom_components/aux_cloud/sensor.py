@@ -12,7 +12,12 @@ from homeassistant.components.sensor import (
     SensorEntityDescription,
     SensorStateClass,
 )
-from homeassistant.const import EntityCategory, UnitOfEnergy, UnitOfTemperature
+from homeassistant.const import (
+    PERCENTAGE,
+    EntityCategory,
+    UnitOfEnergy,
+    UnitOfTemperature,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import dt as dt_util
@@ -23,6 +28,9 @@ from .devices import (
     AC_TEMPERATURE_AMBIENT,
     AC_TEMPERATURE_TARGET,
     AUX_ERROR_FLAG,
+    DM_FILTER,
+    DM_FILTER_RUNTIME_MASK,
+    DM_HUMIDITY_AMBIENT,
     HP_HEATER_TEMPERATURE_TARGET,
     HP_HOT_WATER_TANK_TEMPERATURE,
     HP_HOT_WATER_TEMPERATURE_TARGET,
@@ -31,6 +39,12 @@ from .devices import (
 from .entity import BaseEntity, setup_dynamic_entities, supported_entity_descriptions
 
 PARALLEL_UPDATES = 0
+
+
+def _filter_runtime(device: AuxDevice) -> int | None:
+    """Return the filter runtime percentage from the packed filter state."""
+    value = device.get("params", {}).get(DM_FILTER)
+    return value & DM_FILTER_RUNTIME_MASK if isinstance(value, int) else None
 
 
 def _scaled_param(device: AuxDevice, key: str, divisor: int = 10) -> float | int | None:
@@ -100,6 +114,22 @@ SENSORS = {
         entity_registry_enabled_default=False,
         native_unit_of_measurement=UnitOfTemperature.CELSIUS,
         value_fn=lambda d: _scaled_param(d, HP_HEATER_TEMPERATURE_TARGET),
+    ),
+    DM_HUMIDITY_AMBIENT: AuxSensorEntityDescription(
+        key=DM_HUMIDITY_AMBIENT,
+        translation_key="room_humidity",
+        device_class=SensorDeviceClass.HUMIDITY,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=PERCENTAGE,
+        value_fn=lambda d: d.get("params", {}).get(DM_HUMIDITY_AMBIENT),
+    ),
+    DM_FILTER: AuxSensorEntityDescription(
+        key=DM_FILTER,
+        translation_key="filter_runtime",
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=PERCENTAGE,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=_filter_runtime,
     ),
     AUX_ERROR_FLAG: AuxSensorEntityDescription(
         key=AUX_ERROR_FLAG,

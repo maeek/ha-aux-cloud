@@ -64,7 +64,9 @@ MANUFACTURER = "AUX"
 
 # Platforms to set up
 PLATFORMS = [
+    Platform.BINARY_SENSOR,
     Platform.CLIMATE,
+    Platform.HUMIDIFIER,
     Platform.SENSOR,
     Platform.WATER_HEATER,
     Platform.SELECT,

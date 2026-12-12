@@ -8,7 +8,7 @@ from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import callback
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.device_registry import (
     CONNECTION_NETWORK_MAC,
     DeviceInfo,
@@ -22,7 +22,7 @@ from .api import AuxApiError
 from .api.models import AuxDevice
 from .const import DOMAIN, MANUFACTURER
 from .coordinator import AuxCloudCoordinator
-from .devices import get_device_profile
+from .devices import dehumidifier_blocked_reason, get_device_profile
 from .identifiers import collision_safe_entity_unique_id, device_identifier
 
 
@@ -36,6 +36,7 @@ def supported_entity_descriptions[DescriptionT: EntityDescription](
         description
         for description in descriptions
         if description.key in supported_params
+        and profile.supports_param(device, description.key)
     ]
 
 
@@ -105,6 +106,11 @@ class BaseEntity(CoordinatorEntity["AuxCloudCoordinator"]):
 
     async def _set_device_params(self, params: dict[str, Any]) -> None:
         """Delegate an optimistic transaction to the coordinator."""
+        if reason := dehumidifier_blocked_reason(self._device, params):
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key=f"dehumidifier_{reason}",
+            )
         try:
             await self.coordinator.async_set_device_params(self._device_id, params)
         except AuxApiError as err:

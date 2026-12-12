@@ -168,7 +168,10 @@ class DnaClient:
         self, device: AuxDevice, params: list[str] | None = None
     ) -> dict[str, Any]:
         """Query device parameters over HTTP."""
-        return await self._act_http(device, "get", params or [])
+        query_params, query_vals = get_device_profile(device).prepare_query(
+            device, params or []
+        )
+        return await self._act_http(device, "get", query_params, query_vals)
 
     async def get_energy_statistics(self, device: AuxDevice) -> EnergyStatistics:
         """Fetch the daily energy consumption history of one device."""

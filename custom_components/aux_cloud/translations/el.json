@@ -101,6 +101,24 @@
     },
     "invalid_operation": {
       "message": "Το {operation} δεν είναι έγκυρη λειτουργία AUX Cloud"
+    },
+    "dehumidifier_flood_protection": {
+      "message": "Ο αφυγραντήρας είναι σε προστασία υπερχείλισης. Μπορούν να αλλάξουν μόνο η τροφοδοσία, το κλείδωμα παιδιών και η αντλία νερού."
+    },
+    "dehumidifier_refrigerant_protection": {
+      "message": "Ο αφυγραντήρας είναι σε προστασία ψυκτικού. Μπορούν να αλλάξουν μόνο η τροφοδοσία και το κλείδωμα παιδιών."
+    },
+    "dehumidifier_fan_speed_fixed": {
+      "message": "Η ταχύτητα ανεμιστήρα δεν αλλάζει σε λειτουργία στεγνώματος."
+    },
+    "dehumidifier_humidity_fixed": {
+      "message": "Η επιθυμητή υγρασία δεν αλλάζει σε συνεχή λειτουργία ή λειτουργία στεγνώματος."
+    },
+    "dehumidifier_off": {
+      "message": "Ενεργοποιήστε πρώτα τον αφυγραντήρα."
+    },
+    "dehumidifier_child_lock": {
+      "message": "Απενεργοποιήστε πρώτα το κλείδωμα παιδιών."
     }
   },
   "selector": {
@@ -114,6 +132,17 @@
     }
   },
   "entity": {
+    "binary_sensor": {
+      "filter_needs_cleaning": {
+        "name": "Το φίλτρο χρειάζεται καθαρισμό"
+      },
+      "flood_protection": {
+        "name": "Προστασία υπερχείλισης"
+      },
+      "refrigerant_protection": {
+        "name": "Προστασία ψυκτικού"
+      }
+    },
     "sensor": {
       "ambient_temperature": {
         "name": "Θερμοκρασία Περιβάλλοντος"
@@ -132,6 +161,12 @@
       },
       "energy_today": {
         "name": "Ενέργεια σήμερα"
+      },
+      "room_humidity": {
+        "name": "Υγρασία χώρου"
+      },
+      "filter_runtime": {
+        "name": "Χρόνος λειτουργίας φίλτρου"
       }
     },
     "water_heater": {
@@ -150,6 +185,23 @@
       },
       "aux_ac": {
         "name": "Κλιματιστικό"
+      }
+    },
+    "humidifier": {
+      "aux_dehumidifier": {
+        "name": "Αφυγραντήρας",
+        "state_attributes": {
+          "mode": {
+            "state": {
+              "smart": "Έξυπνη",
+              "continuous": "Συνεχής",
+              "eco": "Οικονομική",
+              "manual": "Χειροκίνητη",
+              "quiet": "Αθόρυβη",
+              "drying": "Στέγνωμα"
+            }
+          }
+        }
       }
     },
     "select": {
@@ -174,6 +226,14 @@
           "level_7": "Ρύθμιση 7",
           "level_8": "Ρύθμιση 8",
           "user_defined": "Καθορισμένο από τον χρήστη"
+        }
+      },
+      "aux_select_dehumidifier_fan_speed": {
+        "name": "Ταχύτητα ανεμιστήρα",
+        "state": {
+          "low": "Χαμηλή",
+          "medium": "Μεσαία",
+          "high": "Υψηλή"
         }
       }
     },
@@ -219,6 +279,9 @@
       },
       "aux_power_limit": {
         "name": "Περιορισμός Ισχύος"
+      },
+      "aux_water_pump": {
+        "name": "Αντλία νερού"
       }
     },
     "number": {

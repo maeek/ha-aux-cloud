@@ -1,6 +1,6 @@
 """Select platform for AUX Cloud integration."""
 
-from collections.abc import Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 
 from homeassistant.components.select import SelectEntity, SelectEntityDescription
@@ -12,8 +12,13 @@ from .api.models import AuxDevice
 from .const import DOMAIN
 from .coordinator import AuxCloudConfigEntry, AuxCloudCoordinator
 from .devices import (
+    DM_FAN_HIGH,
+    DM_FAN_LOW,
+    DM_FAN_MEDIUM,
+    DM_FAN_SPEED,
     HP_HEATER_AUTO_WATER_TEMP,
     HP_QUIET_MODE,
+    dehumidifier_fan_speeds,
 )
 from .entity import BaseEntity, setup_dynamic_entities, supported_entity_descriptions
 
@@ -25,6 +30,7 @@ class AuxSelectEntityDescription(SelectEntityDescription):
     """Describe the cloud value for each select option."""
 
     value_by_option: Mapping[str, int]
+    supported_values_fn: Callable[[AuxDevice], Collection[int]] | None = None
 
 
 def _select_description(
@@ -32,12 +38,14 @@ def _select_description(
     key: str,
     translation_key: str,
     options: tuple[tuple[str, int], ...],
+    supported_values_fn: Callable[[AuxDevice], Collection[int]] | None = None,
 ) -> AuxSelectEntityDescription:
     """Build a typed select description from one compact option table."""
     return AuxSelectEntityDescription(
         key=key,
         translation_key=translation_key,
         value_by_option=dict(options),
+        supported_values_fn=supported_values_fn,
     )
 
 
@@ -59,6 +67,16 @@ SELECTS = (
             *((f"level_{level}", level) for level in range(1, 9)),
             ("user_defined", 9),
         ),
+    ),
+    _select_description(
+        key=DM_FAN_SPEED,
+        translation_key="aux_select_dehumidifier_fan_speed",
+        options=(
+            ("low", DM_FAN_LOW),
+            ("medium", DM_FAN_MEDIUM),
+            ("high", DM_FAN_HIGH),
+        ),
+        supported_values_fn=dehumidifier_fan_speeds,
     ),
 )
 
@@ -94,11 +112,18 @@ class AuxSelectEntity(BaseEntity, SelectEntity):
         entity_description: AuxSelectEntityDescription,
     ) -> None:
         super().__init__(coordinator, device_id, entity_description)
+        supported_values_fn = entity_description.supported_values_fn
+        supported = (
+            supported_values_fn(self._device)
+            if supported_values_fn is not None
+            else entity_description.value_by_option.values()
+        )
         self._option_by_value = {
             value: option
             for option, value in entity_description.value_by_option.items()
+            if value in supported
         }
-        self._attr_options = list(entity_description.value_by_option)
+        self._attr_options = list(self._option_by_value.values())
 
     entity_description: AuxSelectEntityDescription
 
