@@ -157,6 +157,9 @@ class AccountState:
             tracking.pending_writes,
         )
         previous = current.get("params", {})
+        # A subscription acknowledgement may contain an older ambient reading.
+        if update.cached and previous.get(AC_TEMPERATURE_AMBIENT) is not None:
+            cleaned.pop(AC_TEMPERATURE_AMBIENT, None)
         merged = _merge_params(previous, cleaned)
         fields = {
             key for key, value in merged.items() if previous.get(key, _MISSING) != value

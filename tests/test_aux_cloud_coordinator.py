@@ -321,6 +321,23 @@ async def test_online_status_retries_empty_snapshot_once(
     mock_aux_cloud_api.scan_devices.assert_awaited_once()
 
 
+def test_cached_subscription_does_not_replace_ambient_temperature(coordinator):
+    """A late subscription acknowledgement cannot replace a fresh reading."""
+    _seed(coordinator, [_device(params={"envtemp": 209, "pwr": 1})])
+    coordinator._state.apply_updates(
+        (
+            DeviceUpdate(
+                "device1", {"envtemp": 25, "pwr": 0}, available=True, cached=True
+            ),
+        )
+    )
+    assert coordinator._state.get("device1")["params"] == {"envtemp": 209, "pwr": 0}
+    coordinator._state.apply_updates(
+        (DeviceUpdate("device1", {"envtemp": 210}, available=True),)
+    )
+    assert coordinator._state.get("device1")["params"]["envtemp"] == 210
+
+
 @pytest.mark.parametrize("cached_online", [{}, {"online": 1}])
 @pytest.mark.parametrize("live_params", [{}, {"pwr": 1}])
 async def test_cached_subscription_cannot_supply_reconnect_readings(
