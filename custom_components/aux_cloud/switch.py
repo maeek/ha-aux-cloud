@@ -160,7 +160,7 @@ class AuxSwitchEntity(BaseEntity, SwitchEntity):
     @property
     def is_on(self) -> bool | None:
         """Return the state of the switch."""
-        value = self._get_device_params().get(self.entity_description.key)
+        value = self._read_param(self.entity_description.key)
         return value == 1 if value is not None else None
 
     async def async_turn_on(self, **_kwargs: Any) -> None:

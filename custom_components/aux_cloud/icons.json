@@ -95,6 +95,21 @@
       },
       "water_tank_temperature": {
         "default": "mdi:thermometer-water"
+      },
+      "hp_thermal_output": {
+        "default": "mdi:heat-wave"
+      },
+      "hp_thermal_output_average": {
+        "default": "mdi:heat-wave"
+      },
+      "hp_cop": {
+        "default": "mdi:gauge"
+      },
+      "hp_cop_average": {
+        "default": "mdi:gauge"
+      },
+      "hp_error_code": {
+        "default": "mdi:alert-circle-outline"
       }
     },
     "switch": {

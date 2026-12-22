@@ -182,6 +182,48 @@
       },
       "filter_runtime": {
         "name": "Filter runtime"
+      },
+      "hp_energy_total": {
+        "name": "Energy consumption"
+      },
+      "hp_energy_heating": {
+        "name": "Heating energy"
+      },
+      "hp_energy_cooling": {
+        "name": "Cooling energy"
+      },
+      "hp_energy_hot_water": {
+        "name": "Hot water energy"
+      },
+      "hp_energy_module_heater": {
+        "name": "Water module heater energy"
+      },
+      "hp_energy_tank_heater": {
+        "name": "Tank heater energy"
+      },
+      "hp_energy_water_pump": {
+        "name": "Water pump energy"
+      },
+      "hp_thermal_output": {
+        "name": "Thermal output"
+      },
+      "hp_thermal_output_average": {
+        "name": "Thermal output (1 h average)"
+      },
+      "hp_power_input": {
+        "name": "Power consumption"
+      },
+      "hp_power_input_average": {
+        "name": "Power consumption (1 h average)"
+      },
+      "hp_cop": {
+        "name": "COP"
+      },
+      "hp_cop_average": {
+        "name": "COP (1 h average)"
+      },
+      "hp_error_code": {
+        "name": "Error code"
       }
     },
     "water_heater": {

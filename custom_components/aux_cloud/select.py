@@ -129,7 +129,7 @@ class AuxSelectEntity(BaseEntity, SelectEntity):
 
     @property
     def current_option(self) -> str | None:
-        value = self._get_device_params().get(self.entity_description.key)
+        value = self._read_param(self.entity_description.key)
         return self._option_by_value.get(value) if isinstance(value, int) else None
 
     async def async_select_option(self, option: str) -> None:

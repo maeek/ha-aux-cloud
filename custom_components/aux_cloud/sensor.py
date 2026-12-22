@@ -16,6 +16,7 @@ from homeassistant.const import (
     PERCENTAGE,
     EntityCategory,
     UnitOfEnergy,
+    UnitOfPower,
     UnitOfTemperature,
 )
 from homeassistant.core import HomeAssistant
@@ -23,7 +24,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import dt as dt_util
 
 from .api.models import AuxDevice, EnergyStatistics
-from .coordinator import AuxCloudConfigEntry
+from .coordinator import AuxCloudConfigEntry, AuxCloudCoordinator
 from .devices import (
     AC_TEMPERATURE_AMBIENT,
     AC_TEMPERATURE_TARGET,
@@ -31,9 +32,22 @@ from .devices import (
     DM_FILTER,
     DM_FILTER_RUNTIME_MASK,
     DM_HUMIDITY_AMBIENT,
+    HP_ENERGY_COOLING,
+    HP_ENERGY_HEATING,
+    HP_ENERGY_HOT_WATER,
+    HP_ENERGY_MODULE_HEATER,
+    HP_ENERGY_TANK_HEATER,
+    HP_ENERGY_TOTAL,
+    HP_ENERGY_WATER_PUMP,
+    HP_ERROR_CODE,
     HP_HEATER_TEMPERATURE_TARGET,
     HP_HOT_WATER_TANK_TEMPERATURE,
     HP_HOT_WATER_TEMPERATURE_TARGET,
+    DeviceType,
+    get_device_profile,
+    heat_pump_energy,
+    heat_pump_error_code,
+    heat_pump_performance,
     is_v3_heat_pump,
 )
 from .entity import BaseEntity, setup_dynamic_entities, supported_entity_descriptions
@@ -141,6 +155,64 @@ SENSORS = {
 }
 
 
+def _heat_pump_energy_sensor(
+    counter: str, translation_key: str
+) -> AuxSensorEntityDescription:
+    """Describe one lifetime electricity counter."""
+    return AuxSensorEntityDescription(
+        key=counter,
+        translation_key=translation_key,
+        device_class=SensorDeviceClass.ENERGY,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        value_fn=lambda d: heat_pump_energy(d.get("params", {}), counter),
+    )
+
+
+def _heat_pump_performance_sensor(
+    key: str, index: int, *, power: bool, enabled: bool
+) -> AuxSensorEntityDescription:
+    """Describe one live output, input or efficiency value."""
+    return AuxSensorEntityDescription(
+        key=key,
+        translation_key=key,
+        device_class=SensorDeviceClass.POWER if power else None,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfPower.KILO_WATT if power else None,
+        suggested_display_precision=2,
+        entity_registry_enabled_default=enabled,
+        value_fn=lambda d: heat_pump_performance(d.get("params", {}), index),
+    )
+
+
+# Which of these a unit reports varies, so each is added once it has a value.
+HEAT_PUMP_SENSORS = (
+    _heat_pump_energy_sensor(HP_ENERGY_TOTAL, "hp_energy_total"),
+    _heat_pump_energy_sensor(HP_ENERGY_HEATING, "hp_energy_heating"),
+    _heat_pump_energy_sensor(HP_ENERGY_COOLING, "hp_energy_cooling"),
+    _heat_pump_energy_sensor(HP_ENERGY_HOT_WATER, "hp_energy_hot_water"),
+    _heat_pump_energy_sensor(HP_ENERGY_MODULE_HEATER, "hp_energy_module_heater"),
+    _heat_pump_energy_sensor(HP_ENERGY_TANK_HEATER, "hp_energy_tank_heater"),
+    _heat_pump_energy_sensor(HP_ENERGY_WATER_PUMP, "hp_energy_water_pump"),
+    _heat_pump_performance_sensor("hp_thermal_output", 0, power=True, enabled=True),
+    _heat_pump_performance_sensor(
+        "hp_thermal_output_average", 1, power=True, enabled=False
+    ),
+    _heat_pump_performance_sensor("hp_power_input", 2, power=True, enabled=True),
+    _heat_pump_performance_sensor(
+        "hp_power_input_average", 3, power=True, enabled=False
+    ),
+    _heat_pump_performance_sensor("hp_cop", 4, power=False, enabled=True),
+    _heat_pump_performance_sensor("hp_cop_average", 5, power=False, enabled=False),
+    AuxSensorEntityDescription(
+        key=HP_ERROR_CODE,
+        translation_key="hp_error_code",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda d: heat_pump_error_code(d.get("params", {})),
+    ),
+)
+
+
 ENERGY_SENSORS = (
     AuxEnergySensorEntityDescription(
         key="energy_total",
@@ -197,6 +269,31 @@ async def async_setup_entry(
         async_add_entities,
         energy_entities_for_device,
         device_ready=has_energy_history,
+    )
+    for description in HEAT_PUMP_SENSORS:
+        _setup_heat_pump_sensor(entry, coordinator, async_add_entities, description)
+
+
+def _setup_heat_pump_sensor(
+    entry: AuxCloudConfigEntry,
+    coordinator: AuxCloudCoordinator,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+    description: AuxSensorEntityDescription,
+) -> None:
+    """Add one heat-pump sensor to each unit that reports its value."""
+
+    def reports_value(device: AuxDevice) -> bool:
+        return (
+            get_device_profile(device).device_type is DeviceType.HEAT_PUMP
+            and description.value_fn(device) is not None
+        )
+
+    setup_dynamic_entities(
+        entry,
+        coordinator,
+        async_add_entities,
+        lambda device: [AuxCloudSensor(coordinator, device["endpointId"], description)],
+        device_ready=reports_value,
     )
 
 

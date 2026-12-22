@@ -120,6 +120,37 @@ HP_WATER_FAST_HOTWATER = "hp_fast_hotwater"
 HP_WATER_FAST_HOTWATER_ON = {HP_WATER_FAST_HOTWATER: 1}
 HP_WATER_FAST_HOTWATER_OFF = {HP_WATER_FAST_HOTWATER: 0}
 
+# Newer heat pumps report these controls as hex frames instead of plain numbers.
+# Byte 0 is the on/off flag, byte 1 the level, and the rest holds the timers.
+HP_ECO_FRAME = "eco"
+HP_MUTE_FRAME = "mute"
+HP_CONTROL_FRAMES = {AUX_ECOMODE: HP_ECO_FRAME, HP_QUIET_MODE: HP_MUTE_FRAME}
+HP_KEY_STATES = "key_states"
+
+# Lifetime electricity counters: little-endian uint32 hex values in kWh.
+HP_ENERGY_TOTAL = "current_total_elec"
+HP_ENERGY_HEATING = "hot_total_elec"
+HP_ENERGY_COOLING = "cold_total_elec"
+HP_ENERGY_HOT_WATER = "hotwater_total_elec"
+HP_ENERGY_MODULE_HEATER = "watermodule_heat_total_elec"
+HP_ENERGY_TANK_HEATER = "watertank_heat_total_elec"
+HP_ENERGY_WATER_PUMP = "water_pump_use_elec"
+# Six little-endian uint16 values in hundredths.
+HP_PERFORMANCE = "ability_effi_value"
+HP_ERROR_CODE = "ac_errcode2"
+# AC Freedom names the unit to read in a cascade; 1 is the main machine.
+HP_SUB_MACHINE = "sub_machine_num"
+HP_MAIN_MACHINE = 1
+HP_STATISTICS_PARAMS = (
+    HP_ENERGY_TOTAL,
+    HP_ENERGY_HEATING,
+    HP_ENERGY_COOLING,
+    HP_ENERGY_HOT_WATER,
+    HP_ENERGY_MODULE_HEATER,
+    HP_ENERGY_TANK_HEATER,
+    HP_PERFORMANCE,
+)
+
 # Dehumidifier constants
 # The dehumidifier reports its state packed into the hex `status_data` blob,
 # which normalization expands into the plain parameters commands use.
@@ -278,6 +309,8 @@ AC_WRITABLE_PARAMS = (
     AUX_MODE,
 )
 HP_WRITABLE_PARAMS = (
+    HP_ECO_FRAME,
+    HP_MUTE_FRAME,
     AUX_ECOMODE,
     AUX_MODE,
     HP_HEATER_AUTO_WATER_TEMP,
@@ -375,7 +408,23 @@ class ProductProfile:
         """Return queries that depend on capabilities read during bootstrap."""
         if self.function_frames and supports_anti_freeze(params):
             return [[AC_INDOOR_FUNC4]]
+        # Only heat pumps with the newer protocol answer with key_states.
+        if self.device_type is DeviceType.HEAT_PUMP and HP_KEY_STATES in params:
+            version = params.get("ver")
+            pump = (
+                [HP_ENERGY_WATER_PUMP]
+                if isinstance(version, int) and version >= 4
+                else []
+            )
+            return [[*HP_STATISTICS_PARAMS, *pump, HP_SUB_MACHINE, "ver"]]
         return []
+
+    def read_param(self, params: Mapping[str, Any], param: str) -> Any:
+        """Return a control's value, decoding it when the unit reports a frame."""
+        value = params.get(param)
+        if value is None and self.device_type is DeviceType.HEAT_PUMP:
+            return _read_heat_pump_frame(params, param)
+        return value
 
     def plan_commands(
         self, device: AuxDevice, values: Mapping[str, Any]
@@ -388,6 +437,8 @@ class ProductProfile:
             return _plan_anti_freeze_commands(device, values)
         if self.device_type is DeviceType.DEHUMIDIFIER:
             return _plan_dehumidifier_commands(device, values)
+        if self.device_type is DeviceType.HEAT_PUMP:
+            return _plan_heat_pump_commands(device, values)
         return [dict(values)]
 
     def prepare_query(
@@ -398,6 +449,11 @@ class ProductProfile:
             return [*params, DM_MODEL], [
                 *([{"idx": 1, "val": 0}] for _ in params),
                 [{"idx": 1, "val": DM_MODEL_VALUE}],
+            ]
+        if HP_SUB_MACHINE in params:
+            return list(params), [
+                [{"idx": 1, "val": HP_MAIN_MACHINE if param == HP_SUB_MACHINE else ""}]
+                for param in params
             ]
         return list(params), None
 
@@ -782,6 +838,73 @@ def _plan_dehumidifier_commands(
         # string "05" here; the integer matches its fan-speed command.
         command[DM_FAN_SPEED] = DM_FAN_HIGH
     return [command]
+
+
+def _heat_pump_frame(params: Mapping[str, Any], param: str) -> bytes | None:
+    """Return the frame carrying a control, unless the unit reports it plainly."""
+    frame = HP_CONTROL_FRAMES.get(param)
+    if frame is None or params.get(param) is not None:
+        return None
+    raw = _hex_bytes(params.get(frame))
+    return raw if raw is not None and len(raw) > 1 else None
+
+
+def _read_heat_pump_frame(params: Mapping[str, Any], param: str) -> int | None:
+    """Decode a framed control into the plain value older heat pumps report."""
+    raw = _heat_pump_frame(params, param)
+    if raw is None:
+        return None
+    if not raw[0]:
+        return 0
+    return max(raw[1], 1) if param == HP_QUIET_MODE else 1
+
+
+def _plan_heat_pump_commands(
+    device: AuxDevice, values: Mapping[str, Any]
+) -> list[dict[str, Any]]:
+    """Write controls through their frame on units that report one."""
+    params = device.get("params", {})
+    command: dict[str, Any] = {}
+    for param, value in values.items():
+        raw = _heat_pump_frame(params, param)
+        if raw is None:
+            command[param] = value
+            continue
+        level = value if param == HP_QUIET_MODE and value else raw[1]
+        command[HP_CONTROL_FRAMES[param]] = bytes(
+            [int(bool(value)), level, *raw[2:]]
+        ).hex()
+    return [command]
+
+
+def heat_pump_energy(params: Mapping[str, Any], counter: str) -> int | None:
+    """Return a lifetime electricity counter in kWh."""
+    value = params.get(counter)
+    raw = _hex_bytes(value)
+    if raw is not None:
+        return int.from_bytes(raw[:4], "little") if len(raw) >= 4 else None
+    # The cloud also pushes the counters it has already decoded.
+    for number in (value, params.get(f"{counter}_num")):
+        if isinstance(number, int) and not isinstance(number, bool):
+            return number
+    return None
+
+
+def heat_pump_performance(params: Mapping[str, Any], index: int) -> float | None:
+    """Return one of the live output, input and efficiency values."""
+    raw = _hex_bytes(params.get(HP_PERFORMANCE))
+    if raw is None or len(raw) < index * 2 + 2:
+        return None
+    return int.from_bytes(raw[index * 2 : index * 2 + 2], "little") / 100
+
+
+def heat_pump_error_code(params: Mapping[str, Any]) -> str | None:
+    """Return the two-character fault code; 00 means no fault."""
+    raw = _hex_bytes(params.get(HP_ERROR_CODE))
+    if raw is None or len(raw) < 3:
+        return None
+    code = raw[1:3].decode("ascii", "replace")
+    return code if code.isalnum() and code.isascii() else None
 
 
 def encode_ac_temperature_command(

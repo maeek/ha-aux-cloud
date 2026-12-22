@@ -104,6 +104,12 @@ class BaseEntity(CoordinatorEntity["AuxCloudCoordinator"]):
         """Return parameters from the coordinator snapshot."""
         return self._device.get("params", {})
 
+    def _read_param(self, param: str) -> Any:
+        """Return one control value in the form the device profile defines."""
+        return get_device_profile(self._device).read_param(
+            self._get_device_params(), param
+        )
+
     async def _set_device_params(self, params: dict[str, Any]) -> None:
         """Delegate an optimistic transaction to the coordinator."""
         try:

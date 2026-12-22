@@ -11,7 +11,11 @@ from custom_components.aux_cloud.devices import (
     AC_INDOOR_FUNC4,
     AC_MODE_SPECIAL,
     AC_SUPPORT_FUNC,
+    HP_ENERGY_TOTAL,
+    HP_ENERGY_WATER_PUMP,
     HP_HOT_WATER_TANK_TEMPERATURE,
+    HP_STATISTICS_PARAMS,
+    HP_SUB_MACHINE,
     V3_HEAT_PUMP_QUERIES,
     DeviceType,
 )
@@ -113,6 +117,9 @@ async def test_heat_pump_metadata_and_compatibility_fallback_select_v3_queries()
             },
             ("ver", "hp_auto_wtemp", "water_tank_dif", "eco"): {"eco": 1},
             ("ver", "mute"): {"mute": 0},
+            (*HP_STATISTICS_PARAMS, HP_ENERGY_WATER_PUMP, HP_SUB_MACHINE, "ver"): {
+                HP_ENERGY_TOTAL: "d2040000"
+            },
         }
     )
     inventory = DeviceInventory(FakeInventorySession(stale), stale_control)
@@ -124,7 +131,9 @@ async def test_heat_pump_metadata_and_compatibility_fallback_select_v3_queries()
         [],
         [HP_HOT_WATER_TANK_TEMPERATURE],
         *[list(query) for query in V3_HEAT_PUMP_QUERIES],
+        [*HP_STATISTICS_PARAMS, HP_ENERGY_WATER_PUMP, HP_SUB_MACHINE, "ver"],
     ]
+    assert devices[0]["params"][HP_ENERGY_TOTAL] == "d2040000"
 
     v3 = mock_heat_pump(ver=3)
     v3_control = FakeInitialParamsControl(
@@ -133,14 +142,34 @@ async def test_heat_pump_metadata_and_compatibility_fallback_select_v3_queries()
             ("ver", "key_states", "common_states"): {"key_states": "000044"},
             ("ver", "hp_auto_wtemp", "water_tank_dif", "eco"): {"eco": 1},
             ("ver", "mute"): {"mute": 0},
+            # A unit that refuses the statistics query keeps everything else.
+            (*HP_STATISTICS_PARAMS, HP_SUB_MACHINE, "ver"): AuxDeviceError(code=-1),
         }
     )
     devices = await DeviceInventory(FakeInventorySession(v3), v3_control).get_devices(
         "family1"
     )
-    assert v3_control.queries == [list(query) for query in V3_HEAT_PUMP_QUERIES]
+    assert v3_control.queries == [
+        *[list(query) for query in V3_HEAT_PUMP_QUERIES],
+        [*HP_STATISTICS_PARAMS, HP_SUB_MACHINE, "ver"],
+    ]
+    assert devices[0]["params"][HP_HOT_WATER_TANK_TEMPERATURE] == 360
     assert [] not in v3_control.queries
     assert devices[0][AUX_QUERY_FAILURES][0]["code"] == -49025
+
+
+async def test_legacy_heat_pumps_get_no_new_queries():
+    """Heat pumps that never answer with key_states are read exactly as before."""
+    control = FakeInitialParamsControl(
+        {
+            (): {"ac_pwr": 1, "ecomode": 0, "qtmode": 0},
+            (HP_HOT_WATER_TANK_TEMPERATURE,): {HP_HOT_WATER_TANK_TEMPERATURE: 45},
+        }
+    )
+    await DeviceInventory(
+        FakeInventorySession(mock_heat_pump(ver=1)), control
+    ).get_devices("family1")
+    assert control.queries == [[], [HP_HOT_WATER_TANK_TEMPERATURE]]
 
 
 async def test_anti_freeze_frame_is_read_only_when_the_unit_supports_it():

@@ -36,6 +36,7 @@ Audited product profiles define which entities exist and which parameters are sa
   - AUX error flag
   - Total energy (kWh)
   - Energy today (kWh)
+  - Heat pump energy counters (total, heating, cooling, hot water, heaters and water pump), thermal output, power consumption, COP and error code, on units that report them
 - `switch`
   - Power controls
   - Eco mode

@@ -179,6 +179,48 @@
       },
       "filter_runtime": {
         "name": "Χρόνος λειτουργίας φίλτρου"
+      },
+      "hp_energy_total": {
+        "name": "Κατανάλωση ενέργειας"
+      },
+      "hp_energy_heating": {
+        "name": "Ενέργεια θέρμανσης"
+      },
+      "hp_energy_cooling": {
+        "name": "Ενέργεια ψύξης"
+      },
+      "hp_energy_hot_water": {
+        "name": "Ενέργεια ζεστού νερού"
+      },
+      "hp_energy_module_heater": {
+        "name": "Ενέργεια αντίστασης μονάδας νερού"
+      },
+      "hp_energy_tank_heater": {
+        "name": "Ενέργεια αντίστασης δεξαμενής"
+      },
+      "hp_energy_water_pump": {
+        "name": "Ενέργεια αντλίας νερού"
+      },
+      "hp_thermal_output": {
+        "name": "Θερμική ισχύς"
+      },
+      "hp_thermal_output_average": {
+        "name": "Θερμική ισχύς (μέσος όρος 1 ώρας)"
+      },
+      "hp_power_input": {
+        "name": "Κατανάλωση ισχύος"
+      },
+      "hp_power_input_average": {
+        "name": "Κατανάλωση ισχύος (μέσος όρος 1 ώρας)"
+      },
+      "hp_cop": {
+        "name": "COP"
+      },
+      "hp_cop_average": {
+        "name": "COP (μέσος όρος 1 ώρας)"
+      },
+      "hp_error_code": {
+        "name": "Κωδικός σφάλματος"
       }
     },
     "water_heater": {

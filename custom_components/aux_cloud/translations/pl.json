@@ -179,6 +179,48 @@
       },
       "filter_runtime": {
         "name": "Czas pracy filtra"
+      },
+      "hp_energy_total": {
+        "name": "Zużycie energii"
+      },
+      "hp_energy_heating": {
+        "name": "Energia ogrzewania"
+      },
+      "hp_energy_cooling": {
+        "name": "Energia chłodzenia"
+      },
+      "hp_energy_hot_water": {
+        "name": "Energia ciepłej wody"
+      },
+      "hp_energy_module_heater": {
+        "name": "Energia grzałki modułu wodnego"
+      },
+      "hp_energy_tank_heater": {
+        "name": "Energia grzałki zasobnika"
+      },
+      "hp_energy_water_pump": {
+        "name": "Energia pompy wody"
+      },
+      "hp_thermal_output": {
+        "name": "Moc cieplna"
+      },
+      "hp_thermal_output_average": {
+        "name": "Moc cieplna (średnia 1 h)"
+      },
+      "hp_power_input": {
+        "name": "Pobór mocy"
+      },
+      "hp_power_input_average": {
+        "name": "Pobór mocy (średnia 1 h)"
+      },
+      "hp_cop": {
+        "name": "COP"
+      },
+      "hp_cop_average": {
+        "name": "COP (średnia 1 h)"
+      },
+      "hp_error_code": {
+        "name": "Kod błędu"
       }
     },
     "water_heater": {
