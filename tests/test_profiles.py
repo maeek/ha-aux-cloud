@@ -3,20 +3,36 @@
 import pytest
 
 from custom_components.aux_cloud.devices import (
+    AC_ANTI_FREEZE_OFF,
+    AC_FAN_SPEED,
+    AC_INDOOR_FUNC4,
+    AC_INDOOR_FUNC_FRAME,
+    AC_MODE_COOLING,
+    AC_MODE_HEATING,
     AC_MODE_SPECIAL,
     AC_POWER,
     AC_POWER_LIMIT,
+    AC_POWER_LIMIT_SWITCH,
+    AC_SLEEP,
+    AC_SLEEP_DIY,
+    AC_SUPPORT_FUNC,
     AC_TEMPERATURE_CONVERSION,
     AC_TEMPERATURE_DECIMAL,
     AC_TEMPERATURE_TARGET,
     AC_TEMPERATURE_UNIT,
+    AUX_MODE,
     HP_HOT_WATER_TANK_TEMPERATURE,
     V3_HEAT_PUMP_QUERIES,
+    CommandRefusedError,
     DeviceType,
+    anti_freeze_state,
     decode_v3_hp_tank_temp_from_key_states,
     encode_ac_temperature_command,
+    encode_anti_freeze_command,
     get_product_profile,
+    is_anti_freeze_active,
     normalize_device_params,
+    supports_anti_freeze,
 )
 
 from .api_helpers import mock_device, mock_heat_pump
@@ -27,7 +43,16 @@ def test_profiles_own_safe_query_plans_and_protocol_resolution():
     ac = mock_device()
     ac_profile = get_product_profile(ac["productId"])
     assert ac_profile.device_type is DeviceType.AIR_CONDITIONER
-    assert ac_profile.initial_param_queries(ac) == [[], [AC_MODE_SPECIAL]]
+    assert ac_profile.initial_param_queries(ac) == [
+        [],
+        [AC_MODE_SPECIAL],
+        [AC_SUPPORT_FUNC],
+    ]
+    plain = {**ac, "productId": f"{'0' * 24}2a4e0000"}
+    assert get_product_profile(plain["productId"]).initial_param_queries(plain) == [
+        [],
+        [AC_MODE_SPECIAL],
+    ]
     assert AC_POWER in ac_profile.params
 
     legacy = mock_heat_pump(ver=2)
@@ -153,3 +178,134 @@ def test_v3_heat_pump_tank_temperature_decoder_fails_closed():
         decode_v3_hp_tank_temp_from_key_states(value) is None
         for value in ("", "00", "zz", "000000", "0000ff")
     )
+
+
+def test_anti_freeze_frame_matches_ac_freedom_bit_layout():
+    """Bits 5-4 of the first frame byte carry 8°C heating; the rest is preserved."""
+    assert supports_anti_freeze({AC_SUPPORT_FUNC: "0000000004"})
+    assert not supports_anti_freeze({AC_SUPPORT_FUNC: "00000000fb"})
+    assert not supports_anti_freeze({AC_SUPPORT_FUNC: "00000000"})
+    assert not supports_anti_freeze({AC_SUPPORT_FUNC: "zz"})
+    assert not supports_anti_freeze({})
+
+    assert anti_freeze_state({AC_INDOOR_FUNC4: "10"}) == AC_ANTI_FREEZE_OFF
+    assert is_anti_freeze_active({AC_INDOOR_FUNC4: "20ab"})
+    assert anti_freeze_state({AC_INDOOR_FUNC4: ""}) is None
+
+    assert encode_anti_freeze_command({AC_INDOOR_FUNC4: "10"}, True) == {
+        AC_INDOOR_FUNC4: "20"
+    }
+    assert encode_anti_freeze_command({AC_INDOOR_FUNC4: "e53b"}, False) == {
+        AC_INDOOR_FUNC4: "d53b"
+    }
+    assert encode_anti_freeze_command({}, True) is None
+
+
+def test_indoor_function_frames_are_sent_alone_with_their_frame_marker():
+    """Frames get AC Freedom's marker and cannot ride along other controls."""
+    device = mock_device()
+    profile = get_product_profile(device["productId"])
+    assert profile.followup_param_queries({AC_SUPPORT_FUNC: "0000000004"}) == [
+        [AC_INDOOR_FUNC4]
+    ]
+    assert profile.followup_param_queries({AC_SUPPORT_FUNC: "0000000000"}) == []
+    assert profile.invalid_command_parameter({AC_INDOOR_FUNC4: "20"}) is None
+    assert (
+        profile.invalid_command_parameter({AC_INDOOR_FUNC4: "20", AC_POWER: 1})
+        == AC_INDOOR_FUNC4
+    )
+    assert profile.prepare_command(
+        device, [AC_INDOOR_FUNC4], [[{"idx": 1, "val": "20"}]]
+    ) == (
+        [AC_INDOOR_FUNC4, AC_INDOOR_FUNC_FRAME],
+        [[{"idx": 1, "val": "20"}], [{"idx": 1, "val": "09"}]],
+    )
+
+    plain = get_product_profile(f"{'0' * 24}c5510000")
+    assert not plain.function_frames
+    assert plain.invalid_command_parameter({AC_INDOOR_FUNC4: "20"}) == AC_INDOOR_FUNC4
+    assert plain.followup_param_queries({AC_SUPPORT_FUNC: "0000000004"}) == []
+    assert get_product_profile(f"{'0' * 24}28620000").function_frames
+
+
+def _anti_freeze_device(frame, **params):
+    device = mock_device()
+    device["params"] = {
+        AC_POWER: 1,
+        AUX_MODE: AC_MODE_HEATING,
+        AC_INDOOR_FUNC4: frame,
+        **params,
+    }
+    return device
+
+
+@pytest.mark.parametrize(
+    ("values", "expected"),
+    [
+        (
+            {AC_POWER: 0},
+            [{AC_INDOOR_FUNC4: "10"}, {AC_TEMPERATURE_TARGET: 250, AC_POWER: 0}],
+        ),
+        (
+            {AUX_MODE: AC_MODE_COOLING, AC_TEMPERATURE_TARGET: 220},
+            [
+                {AC_INDOOR_FUNC4: "10"},
+                {AUX_MODE: AC_MODE_COOLING, AC_TEMPERATURE_TARGET: 220},
+            ],
+        ),
+        (
+            {AC_SLEEP: 1},
+            [{AC_INDOOR_FUNC4: "10"}, {AC_TEMPERATURE_TARGET: 250, AC_SLEEP: 1}],
+        ),
+        ({AC_TEMPERATURE_TARGET: 220}, "anti_freeze_active"),
+        ({AC_FAN_SPEED: 3}, "anti_freeze_active"),
+        (
+            {AUX_MODE: AC_MODE_HEATING, AC_POWER: 1},
+            [{AUX_MODE: AC_MODE_HEATING, AC_POWER: 1}],
+        ),
+        ({AC_INDOOR_FUNC4: "10"}, [{AC_INDOOR_FUNC4: "10"}]),
+    ],
+)
+def test_running_anti_freeze_plans_exits_and_refuses_locked_controls(values, expected):
+    """Leaving heating exits 8°C first and restores 25°C; locked controls are refused."""
+    device = _anti_freeze_device("20")
+    profile = get_product_profile(device["productId"])
+    if isinstance(expected, str):
+        with pytest.raises(CommandRefusedError) as err:
+            profile.plan_commands(device, values)
+        assert err.value.translation_key == expected
+    else:
+        assert profile.plan_commands(device, values) == expected
+    assert profile.plan_commands(_anti_freeze_device("10"), values) == [values]
+
+
+@pytest.mark.parametrize(
+    ("params", "expected"),
+    [
+        (
+            {},
+            [{AC_INDOOR_FUNC4: "20"}, {AC_FAN_SPEED: 0, AC_SLEEP: 0, AC_SLEEP_DIY: 1}],
+        ),
+        ({AUX_MODE: AC_MODE_COOLING}, "anti_freeze_requires_heat"),
+        ({AC_POWER: 0}, "anti_freeze_requires_heat"),
+        ({AC_POWER_LIMIT_SWITCH: 1}, "anti_freeze_power_limit"),
+    ],
+)
+def test_starting_anti_freeze_needs_heating_and_resets_fan_and_sleep(params, expected):
+    """8°C heating starts only from heat mode, then AC Freedom resets fan and sleep."""
+    device = _anti_freeze_device("10", **params)
+    profile = get_product_profile(device["productId"])
+    start = {AC_INDOOR_FUNC4: "20"}
+    if isinstance(expected, str):
+        with pytest.raises(CommandRefusedError) as err:
+            profile.plan_commands(device, start)
+        assert err.value.translation_key == expected
+    else:
+        assert profile.plan_commands(device, start) == expected
+
+
+def test_profiles_without_function_frames_send_commands_unchanged():
+    device = _anti_freeze_device("20")
+    device["productId"] = f"{'0' * 24}c5510000"
+    profile = get_product_profile(device["productId"])
+    assert profile.plan_commands(device, {AC_POWER: 0}) == [{AC_POWER: 0}]

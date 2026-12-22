@@ -105,6 +105,9 @@
       },
       "aux_water_power": {
         "default": "mdi:water-boiler"
+      },
+      "aux_anti_freeze_heating": {
+        "default": "mdi:snowflake-thermometer"
       }
     },
     "water_heater": {

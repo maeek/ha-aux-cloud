@@ -8,7 +8,9 @@ from custom_components.aux_cloud.device_metadata import (
     AUX_QUERY_FAILURES,
 )
 from custom_components.aux_cloud.devices import (
+    AC_INDOOR_FUNC4,
     AC_MODE_SPECIAL,
+    AC_SUPPORT_FUNC,
     HP_HOT_WATER_TANK_TEMPERATURE,
     V3_HEAT_PUMP_QUERIES,
     DeviceType,
@@ -42,13 +44,21 @@ async def test_profiles_drive_bootstrap_while_offline_and_unknown_devices_are_sa
     """Only audited, online devices receive their profile-owned query plan."""
     device = mock_device()
     control = FakeInitialParamsControl(
-        {(): {"pwr": 1}, (AC_MODE_SPECIAL,): {"mode": 4}}
+        {
+            (): {"pwr": 1},
+            (AC_MODE_SPECIAL,): {"mode": 4},
+            (AC_SUPPORT_FUNC,): {AC_SUPPORT_FUNC: "0000000000"},
+        }
     )
     devices = await DeviceInventory(FakeInventorySession(device), control).get_devices(
         "family1"
     )
-    assert control.queries == [[], [AC_MODE_SPECIAL]]
-    assert devices[0]["params"] == {"pwr": 1, "mode": 4}
+    assert control.queries == [[], [AC_MODE_SPECIAL], [AC_SUPPORT_FUNC]]
+    assert devices[0]["params"] == {
+        "pwr": 1,
+        "mode": 4,
+        AC_SUPPORT_FUNC: "0000000000",
+    }
     assert devices[0]["profile"].device_type is DeviceType.AIR_CONDITIONER
 
     for safe_device, online in ((mock_device(), False), (mock_device(), True)):
@@ -66,11 +76,19 @@ async def test_successful_query_batches_are_merged_independently():
     """A failed general or special query cannot discard the successful batch."""
     for responses, expected in (
         (
-            {(): {"pwr": 1}, (AC_MODE_SPECIAL,): ValueError("special failed")},
+            {
+                (): {"pwr": 1},
+                (AC_MODE_SPECIAL,): ValueError("special failed"),
+                (AC_SUPPORT_FUNC,): ValueError("special failed"),
+            },
             {"pwr": 1},
         ),
         (
-            {(): ValueError("primary failed"), (AC_MODE_SPECIAL,): {"mode": 4}},
+            {
+                (): ValueError("primary failed"),
+                (AC_MODE_SPECIAL,): {"mode": 4},
+                (AC_SUPPORT_FUNC,): {},
+            },
             {"mode": 4},
         ),
     ):
@@ -123,3 +141,24 @@ async def test_heat_pump_metadata_and_compatibility_fallback_select_v3_queries()
     assert v3_control.queries == [list(query) for query in V3_HEAT_PUMP_QUERIES]
     assert [] not in v3_control.queries
     assert devices[0][AUX_QUERY_FAILURES][0]["code"] == -49025
+
+
+async def test_anti_freeze_frame_is_read_only_when_the_unit_supports_it():
+    """The 8°C frame follows the support bitmap, like AC Freedom's page load."""
+    for support, expected_queries, expected_frame in (
+        ("0000000004", [[AC_INDOOR_FUNC4]], "10"),
+        ("00000000fb", [], None),
+    ):
+        control = FakeInitialParamsControl(
+            {
+                (): {"pwr": 1},
+                (AC_MODE_SPECIAL,): {"mode": 4},
+                (AC_SUPPORT_FUNC,): {AC_SUPPORT_FUNC: support},
+                (AC_INDOOR_FUNC4,): {AC_INDOOR_FUNC4: "10"},
+            }
+        )
+        devices = await DeviceInventory(
+            FakeInventorySession(mock_device()), control
+        ).get_devices("family1")
+        assert control.queries[3:] == expected_queries
+        assert devices[0]["params"].get(AC_INDOOR_FUNC4) == expected_frame

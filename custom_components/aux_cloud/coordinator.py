@@ -141,27 +141,41 @@ class AuxCloudCoordinator(DataUpdateCoordinator[CoordinatorData]):
     async def async_set_device_params(
         self, endpoint_id: str, params: dict[str, Any]
     ) -> None:
-        """Serialize and publish one optimistic device command transaction."""
+        """Serialize a device command, sending each write its profile plans for it.
+
+        Each write is its own optimistic transaction. Raises CommandRefusedError
+        before anything is sent when the device's state does not allow the command.
+        """
         async with self._command_locks.setdefault(endpoint_id, asyncio.Lock()):
             current = self.get_device_by_endpoint_id(endpoint_id)
             if current is None:
                 raise AuxApiError("AUX Cloud device is no longer available")
-            token = self._state.begin_command(endpoint_id, params)
-            if token is None:
-                raise AuxApiError("AUX Cloud device is no longer available")
-            if token.changed:
+            for command in get_device_profile(current).plan_commands(current, params):
+                await self._async_send_device_command(endpoint_id, command)
+
+    async def _async_send_device_command(
+        self, endpoint_id: str, params: dict[str, Any]
+    ) -> None:
+        """Publish one optimistic write and confirm or roll it back."""
+        current = self.get_device_by_endpoint_id(endpoint_id)
+        if current is None:
+            raise AuxApiError("AUX Cloud device is no longer available")
+        token = self._state.begin_command(endpoint_id, params)
+        if token is None:
+            raise AuxApiError("AUX Cloud device is no longer available")
+        if token.changed:
+            self._publish_devices()
+        try:
+            await self.api.set_device_params(current, params)
+        except (asyncio.CancelledError, Exception):
+            if self._state.rollback_command(token):
                 self._publish_devices()
-            try:
-                await self.api.set_device_params(current, params)
-            except (asyncio.CancelledError, Exception):
-                if self._state.rollback_command(token):
-                    self._publish_devices()
-                raise
-            # AUX command acknowledgements can contain the snapshot from before
-            # the command was applied. Treat success as an acknowledgement of
-            # the requested values; later device pushes remain authoritative.
-            if self._state.confirm_command(token, params):
-                self._publish_devices()
+            raise
+        # AUX command acknowledgements can contain the snapshot from before
+        # the command was applied. Treat success as an acknowledgement of
+        # the requested values; later device pushes remain authoritative.
+        if self._state.confirm_command(token, params):
+            self._publish_devices()
 
     @callback
     def _handle_websocket_updates(self, updates: tuple[DeviceUpdate, ...]) -> None:

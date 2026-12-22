@@ -101,6 +101,18 @@
     },
     "invalid_operation": {
       "message": "{operation} nie jest prawidłowym trybem AUX Cloud"
+    },
+    "anti_freeze_requires_heat": {
+      "message": "Ogrzewanie 8°C można włączyć tylko, gdy klimatyzator pracuje w trybie grzania"
+    },
+    "anti_freeze_power_limit": {
+      "message": "Wyłącz ograniczenie mocy przed włączeniem ogrzewania 8°C"
+    },
+    "anti_freeze_active": {
+      "message": "Wyłącz ogrzewanie 8°C przed zmianą temperatury docelowej, prędkości wentylatora, grzania pomocniczego lub ograniczenia mocy"
+    },
+    "anti_freeze_state_unknown": {
+      "message": "Klimatyzator nie zgłosił jeszcze stanu ogrzewania 8°C"
     }
   },
   "selector": {
@@ -219,6 +231,9 @@
       },
       "aux_power_limit": {
         "name": "Ograniczenie mocy"
+      },
+      "aux_anti_freeze_heating": {
+        "name": "Ogrzewanie 8°C"
       }
     },
     "number": {

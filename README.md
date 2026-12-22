@@ -49,6 +49,7 @@ Audited product profiles define which entities exist and which parameters are sa
   - Sleep mode
   - Screen display
   - Power limit
+  - 8°C heating (anti-freeze), on units that report support for it
 - `select`
   - Quiet mode
   - Automatic water temperature

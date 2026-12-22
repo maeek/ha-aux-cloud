@@ -118,6 +118,19 @@ class DeviceInventory:
         )
         merged_params.update(fallback_params)
         query_failures.extend(fallback_failures)
+        followup_queries = profile.followup_param_queries(merged_params)
+        followup_results = await asyncio.gather(
+            *(
+                self._bounded_get_device_params(device, query)
+                for query in followup_queries
+            ),
+            return_exceptions=True,
+        )
+        followup_params, followup_failures = _merge_param_results(
+            followup_queries, followup_results
+        )
+        merged_params.update(followup_params)
+        query_failures.extend(followup_failures)
         self._store_initial_params(device, merged_params, query_failures)
 
     async def _fetch_fallback_params(

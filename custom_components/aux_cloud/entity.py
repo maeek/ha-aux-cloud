@@ -22,7 +22,7 @@ from .api import AuxApiError
 from .api.models import AuxDevice
 from .const import DOMAIN, MANUFACTURER
 from .coordinator import AuxCloudCoordinator
-from .devices import get_device_profile
+from .devices import CommandRefusedError, get_device_profile
 from .identifiers import collision_safe_entity_unique_id, device_identifier
 
 
@@ -107,6 +107,11 @@ class BaseEntity(CoordinatorEntity["AuxCloudCoordinator"]):
         """Delegate an optimistic transaction to the coordinator."""
         try:
             await self.coordinator.async_set_device_params(self._device_id, params)
+        except CommandRefusedError as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key=err.translation_key,
+            ) from err
         except AuxApiError as err:
             raise HomeAssistantError(
                 str(err),

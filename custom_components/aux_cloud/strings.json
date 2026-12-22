@@ -101,6 +101,18 @@
     },
     "invalid_operation": {
       "message": "{operation} is not a valid AUX Cloud operation"
+    },
+    "anti_freeze_requires_heat": {
+      "message": "8°C heating can only be turned on while the air conditioner is on in heat mode"
+    },
+    "anti_freeze_power_limit": {
+      "message": "Turn off Power Limit before turning on 8°C heating"
+    },
+    "anti_freeze_active": {
+      "message": "Turn off 8°C heating before changing the target temperature, fan speed, auxiliary heat or power limit"
+    },
+    "anti_freeze_state_unknown": {
+      "message": "The air conditioner has not reported its 8°C heating state yet"
     }
   },
   "selector": {
@@ -234,6 +246,9 @@
       },
       "aux_power_limit": {
         "name": "Power Limit"
+      },
+      "aux_anti_freeze_heating": {
+        "name": "8°C Heating"
       }
     },
     "number": {

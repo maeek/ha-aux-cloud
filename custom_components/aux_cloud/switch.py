@@ -4,9 +4,11 @@ from typing import Any
 
 from homeassistant.components.switch import SwitchEntity, SwitchEntityDescription
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .api.models import AuxDevice
+from .const import DOMAIN
 from .coordinator import AuxCloudConfigEntry
 from .devices import (
     AC_AUXILIARY_HEAT,
@@ -19,10 +21,16 @@ from .devices import (
     AC_POWER_LIMIT_SWITCH,
     AC_SCREEN_DISPLAY,
     AC_SLEEP,
+    AC_SUPPORT_FUNC,
     AUX_ECOMODE,
     HP_HEATER_POWER,
     HP_WATER_FAST_HOTWATER,
     HP_WATER_POWER,
+    anti_freeze_state,
+    encode_anti_freeze_command,
+    get_device_profile,
+    is_anti_freeze_active,
+    supports_anti_freeze,
 )
 from .entity import BaseEntity, setup_dynamic_entities, supported_entity_descriptions
 
@@ -86,6 +94,10 @@ SWITCHES = (
         translation_key="aux_power_limit",
     ),
 )
+ANTI_FREEZE_DESCRIPTION = SwitchEntityDescription(
+    key="ac_8_deg",
+    translation_key="aux_anti_freeze_heating",
+)
 
 
 async def async_setup_entry(
@@ -108,6 +120,29 @@ async def async_setup_entry(
 
     setup_dynamic_entities(entry, coordinator, async_add_entities, entities_for_device)
 
+    def anti_freeze_entities(device: AuxDevice) -> list[AuxAntiFreezeSwitchEntity]:
+        if not supports_anti_freeze(device.get("params", {})):
+            return []
+        return [
+            AuxAntiFreezeSwitchEntity(
+                coordinator, device["endpointId"], ANTI_FREEZE_DESCRIPTION
+            )
+        ]
+
+    def anti_freeze_support_known(device: AuxDevice) -> bool:
+        # Support is read from the unit, so wait until it has answered once.
+        return not get_device_profile(
+            device
+        ).function_frames or AC_SUPPORT_FUNC in device.get("params", {})
+
+    setup_dynamic_entities(
+        entry,
+        coordinator,
+        async_add_entities,
+        anti_freeze_entities,
+        device_ready=anti_freeze_support_known,
+    )
+
 
 class AuxSwitchEntity(BaseEntity, SwitchEntity):
     """AUX Cloud switch entity."""
@@ -129,3 +164,33 @@ class AuxSwitchEntity(BaseEntity, SwitchEntity):
     async def _send_command(self, state: bool) -> None:
         """Send the command to the device."""
         await self._set_device_params({self.entity_description.key: int(state)})
+
+
+class AuxAntiFreezeSwitchEntity(BaseEntity, SwitchEntity):
+    """8°C anti-freeze heating, stored in the indoor-function frame."""
+
+    @property
+    def is_on(self) -> bool | None:
+        """Return whether 8°C heating is running."""
+        params = self._get_device_params()
+        if anti_freeze_state(params) is None:
+            return None
+        return is_anti_freeze_active(params)
+
+    async def async_turn_on(self, **_kwargs: Any) -> None:
+        """Start 8°C heating; the unit must already be heating."""
+        await self._set_device_params(self._frame_command(True))
+
+    async def async_turn_off(self, **_kwargs: Any) -> None:
+        """Stop 8°C heating."""
+        await self._set_device_params(self._frame_command(False))
+
+    def _frame_command(self, enabled: bool) -> dict[str, str]:
+        """Build the frame write, or fail before the unit has reported its frame."""
+        command = encode_anti_freeze_command(self._get_device_params(), enabled)
+        if command is None:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="anti_freeze_state_unknown",
+            )
+        return command

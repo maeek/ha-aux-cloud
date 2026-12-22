@@ -56,6 +56,19 @@ AC_COMFORTABLE_WIND = "comfwind"
 AC_MILDEW_PROOF = "mldprf"
 
 AC_SLEEP = "ac_slp"
+AC_SLEEP_DIY = "sleepdiy"
+
+# Function-support bitmap reported by newer split ACs, as a hex byte string.
+AC_SUPPORT_FUNC = "support_func"
+# Indoor-unit function frame: bits 5-4 of the first byte hold the 8°C heating state.
+AC_INDOOR_FUNC4 = "set_indoor_func4"
+# Frame marker AC Freedom attaches to every indoor-function write.
+AC_INDOOR_FUNC_FRAME = "set_indoor_func9"
+AC_INDOOR_FUNC_FRAME_SYNC = "09"
+AC_ANTI_FREEZE_ON = 2
+AC_ANTI_FREEZE_OFF = 1
+# AC Freedom restores this target after leaving 8°C heating.
+AC_ANTI_FREEZE_EXIT_TEMPERATURE_C = 25.0
 
 AC_SCREEN_DISPLAY = "scrdisp"
 
@@ -125,6 +138,11 @@ VRV_AC_PRODUCT_IDS = (
     "000000000000000000000000a44e0000",
 )
 MULTI_SPLIT_AC_PRODUCT_IDS = ("00000000000000000000000045620000",)
+# Non-VRV products whose AC Freedom page queries the function-support bitmap.
+FUNCTION_FRAME_AC_PRODUCT_IDS = (
+    "000000000000000000000000c0620000",
+    "00000000000000000000000028620000",
+)
 SUBDEVICE_AC_PRODUCT_IDS = ("000000000000000000000000c9100100",)
 
 AC_PARAMS = (
@@ -150,12 +168,13 @@ AC_PARAMS = (
     "new_type",
     AC_TEMPERATURE_CONVERSION,
     AC_TEMPERATURE_DECIMAL,
-    "sleepdiy",
+    AC_SLEEP_DIY,
     "ac_errcode1",
     AC_TEMPERATURE_UNIT,
     "tenelec",
 )
 AC_SPECIAL_PARAMS = (AC_MODE_SPECIAL,)
+FUNCTION_FRAME_AC_SPECIAL_PARAMS = (*AC_SPECIAL_PARAMS, AC_SUPPORT_FUNC)
 
 HP_PARAMS = (
     "ac_errcode1",
@@ -196,12 +215,14 @@ AC_WRITABLE_PARAMS = (
     AC_COMFORTABLE_WIND,
     AC_FAN_SPEED,
     AC_HEALTH,
+    AC_INDOOR_FUNC4,
     AC_MILDEW_PROOF,
     AC_POWER,
     AC_POWER_LIMIT,
     AC_POWER_LIMIT_SWITCH,
     AC_SCREEN_DISPLAY,
     AC_SLEEP,
+    AC_SLEEP_DIY,
     AC_SWING_HORIZONTAL,
     AC_SWING_VERTICAL,
     AC_TEMPERATURE_CONVERSION,
@@ -260,6 +281,7 @@ class ProductProfile:
     horizontal_swing: bool = False
     vertical_swing: bool = False
     half_degree_via_flag: bool = False
+    function_frames: bool = False
 
     def initial_param_queries(self, _device: AuxDevice) -> list[list[str]]:
         """Return HTTP parameter query batches used during device bootstrap."""
@@ -267,9 +289,25 @@ class ProductProfile:
             return []
         if self.device_type is DeviceType.HEAT_PUMP and is_v3_heat_pump(_device):
             return [list(query) for query in V3_HEAT_PUMP_QUERIES]
-        if self.special_params:
-            return [[], list(self.special_params)]
-        return [[]]
+        # Special parameters are single-parameter reads, as AC Freedom sends them.
+        return [[], *([param] for param in self.special_params)]
+
+    def followup_param_queries(self, params: Mapping[str, Any]) -> list[list[str]]:
+        """Return queries that depend on capabilities read during bootstrap."""
+        if self.function_frames and supports_anti_freeze(params):
+            return [[AC_INDOOR_FUNC4]]
+        return []
+
+    def plan_commands(
+        self, device: AuxDevice, values: Mapping[str, Any]
+    ) -> list[dict[str, Any]]:
+        """Expand one requested change into the writes AC Freedom sends for it.
+
+        Raises CommandRefusedError when the device's state does not allow it.
+        """
+        if self.function_frames:
+            return _plan_anti_freeze_commands(device, values)
+        return [dict(values)]
 
     def prepare_command(
         self,
@@ -285,6 +323,12 @@ class ProductProfile:
             if version is not None and "ver" not in prepared_params:
                 prepared_params.append("ver")
                 prepared_vals.append([{"idx": 1, "val": version}])
+        if (
+            AC_INDOOR_FUNC4 in prepared_params
+            and AC_INDOOR_FUNC_FRAME not in prepared_params
+        ):
+            prepared_params.append(AC_INDOOR_FUNC_FRAME)
+            prepared_vals.append([{"idx": 1, "val": AC_INDOOR_FUNC_FRAME_SYNC}])
         return prepared_params, prepared_vals
 
     def fallback_param_queries(self, _device: AuxDevice) -> list[list[str]]:
@@ -298,6 +342,9 @@ class ProductProfile:
         for param in values:
             if param not in self.writable_params:
                 return param
+        # AC Freedom always sends an indoor-function frame on its own.
+        if AC_INDOOR_FUNC4 in values and len(values) > 1:
+            return AC_INDOOR_FUNC4
         if self.device_type is DeviceType.AIR_CONDITIONER:
             return _invalid_ac_command_parameter(self, values)
         return None
@@ -313,13 +360,18 @@ def _ac_profile(
     horizontal_swing: bool = True,
     vertical_swing: bool = True,
     half_degree_via_flag: bool = False,
+    function_frames: bool = False,
 ) -> ProductProfile:
     """Build an AC profile from shared capabilities and explicit deviations."""
+    if function_frames:
+        params = (*params, AC_INDOOR_FUNC4)
     return ProductProfile(
         product_ids=product_ids,
         model_name=model_name,
         params=params,
-        special_params=AC_SPECIAL_PARAMS,
+        special_params=(
+            FUNCTION_FRAME_AC_SPECIAL_PARAMS if function_frames else AC_SPECIAL_PARAMS
+        ),
         device_type=DeviceType.AIR_CONDITIONER,
         writable_params=tuple(param for param in AC_WRITABLE_PARAMS if param in params),
         hvac_modes=hvac_modes,
@@ -327,18 +379,46 @@ def _ac_profile(
         horizontal_swing=horizontal_swing,
         vertical_swing=vertical_swing,
         half_degree_via_flag=half_degree_via_flag,
+        function_frames=function_frames,
     )
 
 
-STANDARD_AC_PROFILE = _ac_profile(STANDARD_AC_PRODUCT_IDS)
+def _split_function_frame_ids(
+    product_ids: tuple[str, ...],
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Split product IDs into plain and function-frame capable groups."""
+    return (
+        tuple(pid for pid in product_ids if pid not in FUNCTION_FRAME_AC_PRODUCT_IDS),
+        tuple(pid for pid in product_ids if pid in FUNCTION_FRAME_AC_PRODUCT_IDS),
+    )
+
+
+_STANDARD_PLAIN_IDS, _STANDARD_FUNCTION_IDS = _split_function_frame_ids(
+    STANDARD_AC_PRODUCT_IDS
+)
+_EXTENDED_FAN_PLAIN_IDS, _EXTENDED_FAN_FUNCTION_IDS = _split_function_frame_ids(
+    EXTENDED_FAN_AC_PRODUCT_IDS
+)
+
+STANDARD_AC_PROFILE = _ac_profile(_STANDARD_PLAIN_IDS)
+STANDARD_FUNCTION_AC_PROFILE = _ac_profile(
+    _STANDARD_FUNCTION_IDS,
+    function_frames=True,
+)
 TEMPDEC_AC_PROFILE = _ac_profile(
     TEMPDEC_AC_PRODUCT_IDS,
     half_degree_via_flag=True,
 )
 EXTENDED_FAN_AC_PROFILE = _ac_profile(
-    EXTENDED_FAN_AC_PRODUCT_IDS,
+    _EXTENDED_FAN_PLAIN_IDS,
     hvac_modes=NO_AUTO_AC_MODES,
     fan_speeds=EXTENDED_FAN_SPEEDS,
+)
+EXTENDED_FAN_FUNCTION_AC_PROFILE = _ac_profile(
+    _EXTENDED_FAN_FUNCTION_IDS,
+    hvac_modes=NO_AUTO_AC_MODES,
+    fan_speeds=EXTENDED_FAN_SPEEDS,
+    function_frames=True,
 )
 VRV_AC_PROFILE = _ac_profile(
     VRV_AC_PRODUCT_IDS,
@@ -378,8 +458,10 @@ DEFAULT_PROFILE = ProductProfile(
 
 PRODUCT_PROFILES = (
     STANDARD_AC_PROFILE,
+    STANDARD_FUNCTION_AC_PROFILE,
     TEMPDEC_AC_PROFILE,
     EXTENDED_FAN_AC_PROFILE,
+    EXTENDED_FAN_FUNCTION_AC_PROFILE,
     VRV_AC_PROFILE,
     MULTI_SPLIT_AC_PROFILE,
     SUBDEVICE_AC_PROFILE,
@@ -451,6 +533,109 @@ def encode_ac_temperature_command(
         }
 
     return {AC_TEMPERATURE_TARGET: target_x10}
+
+
+def _hex_bytes(value: object) -> bytes | None:
+    """Decode an AUX hex byte string, or return None when it is malformed."""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        return bytes.fromhex(value.strip())
+    except ValueError:
+        return None
+
+
+def supports_anti_freeze(params: Mapping[str, Any]) -> bool:
+    """Return whether the function-support bitmap advertises 8°C heating."""
+    support = _hex_bytes(params.get(AC_SUPPORT_FUNC))
+    return support is not None and len(support) > 4 and bool(support[4] >> 2 & 1)
+
+
+def anti_freeze_state(params: Mapping[str, Any]) -> int | None:
+    """Return the 8°C heating field from the indoor-function frame."""
+    frame = _hex_bytes(params.get(AC_INDOOR_FUNC4))
+    return frame[0] >> 4 & 3 if frame else None
+
+
+def is_anti_freeze_active(params: Mapping[str, Any]) -> bool:
+    """Return whether 8°C heating is currently running."""
+    return anti_freeze_state(params) == AC_ANTI_FREEZE_ON
+
+
+def encode_anti_freeze_command(
+    params: Mapping[str, Any], enabled: bool
+) -> dict[str, str] | None:
+    """Rewrite the 8°C heating bits of the current indoor-function frame."""
+    current = params.get(AC_INDOOR_FUNC4)
+    frame = _hex_bytes(current)
+    if not frame or not isinstance(current, str):
+        return None
+    state = AC_ANTI_FREEZE_ON if enabled else AC_ANTI_FREEZE_OFF
+    first = (frame[0] & 0b11001111) | (state << 4)
+    return {AC_INDOOR_FUNC4: f"{first:02x}{current.strip()[2:]}"}
+
+
+class CommandRefusedError(Exception):
+    """A command the device's current state does not allow."""
+
+    def __init__(self, translation_key: str) -> None:
+        """Initialize the refusal with the translation key that explains it."""
+        super().__init__(translation_key)
+        self.translation_key = translation_key
+
+
+# AC Freedom rejects these controls while 8°C heating holds the unit.
+ANTI_FREEZE_LOCKED_PARAMS = (
+    AC_AUXILIARY_HEAT,
+    AC_FAN_SPEED,
+    AC_POWER_LIMIT,
+    AC_POWER_LIMIT_SWITCH,
+    AC_TEMPERATURE_TARGET,
+)
+# AC Freedom resets these after 8°C heating starts.
+ANTI_FREEZE_START_PARAMS = {AC_FAN_SPEED: AC_FAN_AUTO, AC_SLEEP: 0, AC_SLEEP_DIY: 1}
+
+
+def _ends_anti_freeze(values: Mapping[str, Any]) -> bool:
+    """Return whether a command makes AC Freedom leave 8°C heating first."""
+    mode = values.get(AUX_MODE)
+    return (
+        values.get(AC_POWER) == 0
+        or (mode is not None and mode != AC_MODE_HEATING)
+        or values.get(AC_SLEEP) == 1
+    )
+
+
+def _plan_anti_freeze_commands(
+    device: AuxDevice, values: Mapping[str, Any]
+) -> list[dict[str, Any]]:
+    """Apply AC Freedom's 8°C heating rules to one requested change."""
+    params = device.get("params", {})
+    active = is_anti_freeze_active(params)
+    if AC_INDOOR_FUNC4 in values:
+        if active or not is_anti_freeze_active(values):
+            return [dict(values)]
+        if params.get(AC_POWER) != 1 or params.get(AUX_MODE) != AC_MODE_HEATING:
+            raise CommandRefusedError("anti_freeze_requires_heat")
+        if params.get(AC_POWER_LIMIT_SWITCH) == 1:
+            raise CommandRefusedError("anti_freeze_power_limit")
+        return [dict(values), dict(ANTI_FREEZE_START_PARAMS)]
+    if not active:
+        return [dict(values)]
+    if _ends_anti_freeze(values) and (
+        leave := encode_anti_freeze_command(params, False)
+    ):
+        restore = (
+            {}
+            if AC_TEMPERATURE_TARGET in values
+            else encode_ac_temperature_command(
+                device, AC_ANTI_FREEZE_EXIT_TEMPERATURE_C
+            )
+        )
+        return [leave, {**restore, **values}]
+    if any(param in values for param in ANTI_FREEZE_LOCKED_PARAMS):
+        raise CommandRefusedError("anti_freeze_active")
+    return [dict(values)]
 
 
 def is_v3_heat_pump(device: Mapping[str, Any]) -> bool:

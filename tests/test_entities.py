@@ -21,16 +21,19 @@ import custom_components.aux_cloud.climate as climate_platform
 import custom_components.aux_cloud.switch as switch_platform
 import custom_components.aux_cloud.water_heater as water_heater_platform
 from custom_components.aux_cloud.climate import (
+    AC_DESCRIPTION,
     AuxACClimateEntity,
     AuxHeatPumpClimateEntity,
 )
 from custom_components.aux_cloud.coordinator import AuxCloudCoordinator
 from custom_components.aux_cloud.devices import (
     AC_FAN_SPEED,
+    AC_INDOOR_FUNC4,
     AC_MODE_COOLING,
     AC_MODE_HEATING,
     AC_POWER,
     AC_POWER_OFF,
+    AC_SUPPORT_FUNC,
     AC_SWING_HORIZONTAL,
     AC_SWING_VERTICAL,
     AC_TEMPERATURE_AMBIENT,
@@ -47,7 +50,10 @@ from custom_components.aux_cloud.devices import (
 )
 from custom_components.aux_cloud.number import POWER_LIMIT_DESCRIPTION, AuxNumberEntity
 from custom_components.aux_cloud.select import SELECTS, AuxSelectEntity
-from custom_components.aux_cloud.switch import AuxSwitchEntity
+from custom_components.aux_cloud.switch import (
+    AuxAntiFreezeSwitchEntity,
+    AuxSwitchEntity,
+)
 from custom_components.aux_cloud.water_heater import (
     WATER_HEATER_DESCRIPTION,
     AuxWaterHeaterEntity,
@@ -365,7 +371,7 @@ async def test_climate_and_switch_platform_factories(hass):
     await climate_platform.async_setup_entry(hass, entry, climates)
     climate_unload = entry.async_on_unload.call_args.args[0]
     await switch_platform.async_setup_entry(hass, entry, switches)
-    switch_unload = entry.async_on_unload.call_args.args[0]
+    switch_unloads = [call.args[0] for call in entry.async_on_unload.call_args_list[1:]]
 
     assert isinstance(climates.call_args.args[0][0], AuxACClimateEntity)
     assert all(
@@ -384,7 +390,8 @@ async def test_climate_and_switch_platform_factories(hass):
     await power_switch.async_turn_on()
 
     climate_unload()
-    switch_unload()
+    for unload in switch_unloads:
+        unload()
 
     heat_pump = {
         "endpointId": "hp1",
@@ -399,3 +406,138 @@ async def test_climate_and_switch_platform_factories(hass):
     await water_heater_platform.async_setup_entry(hass, hp_entry, water_heaters)
     assert isinstance(water_heaters.call_args.args[0][0], AuxWaterHeaterEntity)
     hp_entry.async_on_unload.call_args.args[0]()
+
+
+def _anti_freeze_ac(frame="10", *, mode=AC_MODE_HEATING, support="0000000004"):
+    device = _ac_device()
+    device["params"].update(
+        {AUX_MODE: mode, AC_SUPPORT_FUNC: support, AC_INDOOR_FUNC4: frame}
+    )
+    return device
+
+
+def _sent_commands(coordinator):
+    return [call.args[1] for call in coordinator.api.set_device_params.call_args_list]
+
+
+async def _setup_switches(hass, coordinator):
+    entry = SimpleNamespace(runtime_data=coordinator, async_on_unload=MagicMock())
+    switches = MagicMock()
+    await switch_platform.async_setup_entry(hass, entry, switches)
+    entities = [entity for call in switches.call_args_list for entity in call.args[0]]
+    for call in entry.async_on_unload.call_args_list:
+        call.args[0]()
+    return entities
+
+
+async def test_anti_freeze_switch_follows_the_support_bitmap(hass):
+    """Only units advertising 8°C heating get the switch, once support is known."""
+    supported = await _setup_switches(hass, _coordinator(hass, _anti_freeze_ac()))
+    assert [
+        entity for entity in supported if isinstance(entity, AuxAntiFreezeSwitchEntity)
+    ]
+
+    unsupported = await _setup_switches(
+        hass, _coordinator(hass, _anti_freeze_ac(support="0000000000"))
+    )
+    assert not any(isinstance(e, AuxAntiFreezeSwitchEntity) for e in unsupported)
+
+    pending = _ac_device()
+    coordinator = _coordinator(hass, pending)
+    entry = SimpleNamespace(runtime_data=coordinator, async_on_unload=MagicMock())
+    switches = MagicMock()
+    await switch_platform.async_setup_entry(hass, entry, switches)
+    assert not any(
+        isinstance(entity, AuxAntiFreezeSwitchEntity)
+        for call in switches.call_args_list
+        for entity in call.args[0]
+    )
+    coordinator._state.reconcile(
+        [_anti_freeze_ac()], complete=True, scan_revision=coordinator._state.revision
+    )
+    coordinator._publish_devices()
+    assert isinstance(switches.call_args.args[0][0], AuxAntiFreezeSwitchEntity)
+    for call in entry.async_on_unload.call_args_list:
+        call.args[0]()
+
+
+async def test_anti_freeze_switch_commands_match_ac_freedom(hass):
+    """Starting 8°C heating writes the frame alone, then resets fan and sleep."""
+    coordinator = _coordinator(hass, _anti_freeze_ac())
+    switch = AuxAntiFreezeSwitchEntity(
+        coordinator, "00001234", switch_platform.ANTI_FREEZE_DESCRIPTION
+    )
+    switch.async_write_ha_state = MagicMock()
+    assert switch.is_on is False
+
+    await switch.async_turn_on()
+    assert _sent_commands(coordinator) == [
+        {AC_INDOOR_FUNC4: "20"},
+        {AC_FAN_SPEED: 0, "ac_slp": 0, "sleepdiy": 1},
+    ]
+    switch._handle_coordinator_update()
+    assert switch.is_on is True
+
+    coordinator.api.set_device_params.reset_mock()
+    await switch.async_turn_off()
+    assert _sent_commands(coordinator) == [{AC_INDOOR_FUNC4: "10"}]
+
+
+@pytest.mark.parametrize(
+    ("params", "error"),
+    [
+        ({AUX_MODE: AC_MODE_COOLING}, "anti_freeze_requires_heat"),
+        ({AC_POWER: 0}, "anti_freeze_requires_heat"),
+        ({"pwrlimitswitch": 1}, "anti_freeze_power_limit"),
+        ({AC_INDOOR_FUNC4: None}, "anti_freeze_state_unknown"),
+    ],
+)
+async def test_anti_freeze_switch_refuses_unsupported_states(hass, params, error):
+    """The switch reports why the unit cannot enter 8°C heating."""
+    device = _anti_freeze_ac()
+    device["params"].update(params)
+    coordinator = _coordinator(hass, device)
+    switch = AuxAntiFreezeSwitchEntity(
+        coordinator, "00001234", switch_platform.ANTI_FREEZE_DESCRIPTION
+    )
+    with pytest.raises(HomeAssistantError) as err:
+        await switch.async_turn_on()
+    assert err.value.translation_key == error
+    coordinator.api.set_device_params.assert_not_called()
+
+
+async def test_climate_leaves_anti_freeze_before_changing_mode(hass):
+    """Mode and power changes exit 8°C heating and restore 25°C, like the app."""
+    coordinator = _coordinator(hass, _anti_freeze_ac("20"))
+    climate = AuxACClimateEntity(coordinator, "00001234", AC_DESCRIPTION)
+    climate.async_write_ha_state = MagicMock()
+
+    await climate.async_set_hvac_mode(HVACMode.COOL)
+    assert _sent_commands(coordinator) == [
+        {AC_INDOOR_FUNC4: "10"},
+        {AC_TEMPERATURE_TARGET: 250, AC_POWER: 1, AUX_MODE: AC_MODE_COOLING},
+    ]
+
+    coordinator = _coordinator(hass, _anti_freeze_ac("20"))
+    climate = AuxACClimateEntity(coordinator, "00001234", AC_DESCRIPTION)
+    await climate.async_turn_off()
+    assert _sent_commands(coordinator) == [
+        {AC_INDOOR_FUNC4: "10"},
+        {AC_TEMPERATURE_TARGET: 250, AC_POWER: 0},
+    ]
+
+
+async def test_climate_refuses_locked_controls_during_anti_freeze(hass):
+    """Target temperature and fan speed stay locked while 8°C heating runs."""
+    coordinator = _coordinator(hass, _anti_freeze_ac("20"))
+    climate = AuxACClimateEntity(coordinator, "00001234", AC_DESCRIPTION)
+    for call in (
+        climate.async_set_temperature(**{ATTR_TEMPERATURE: 22}),
+        climate.async_set_fan_mode("high"),
+    ):
+        with pytest.raises(HomeAssistantError) as err:
+            await call
+        assert err.value.translation_key == "anti_freeze_active"
+    coordinator.api.set_device_params.assert_not_called()
+    await climate.async_set_hvac_mode(HVACMode.HEAT)
+    assert _sent_commands(coordinator) == [{AC_POWER: 1, AUX_MODE: AC_MODE_HEATING}]
