@@ -23,6 +23,8 @@ from .devices import (
     AC_SLEEP,
     AC_SUPPORT_FUNC,
     AUX_ECOMODE,
+    DM_HEALTH,
+    DM_WATER_PUMP,
     HP_HEATER_POWER,
     HP_WATER_FAST_HOTWATER,
     HP_WATER_POWER,
@@ -92,6 +94,14 @@ SWITCHES = (
     SwitchEntityDescription(
         key=AC_POWER_LIMIT_SWITCH,
         translation_key="aux_power_limit",
+    ),
+    SwitchEntityDescription(
+        key=DM_WATER_PUMP,
+        translation_key="aux_water_pump",
+    ),
+    SwitchEntityDescription(
+        key=DM_HEALTH,
+        translation_key="aux_health_mode",
     ),
 )
 ANTI_FREEZE_DESCRIPTION = SwitchEntityDescription(

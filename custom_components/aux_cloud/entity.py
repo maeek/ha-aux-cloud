@@ -8,7 +8,7 @@ from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import callback
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.device_registry import (
     CONNECTION_NETWORK_MAC,
     DeviceInfo,
@@ -36,6 +36,7 @@ def supported_entity_descriptions[DescriptionT: EntityDescription](
         description
         for description in descriptions
         if description.key in supported_params
+        and profile.supports_param(device, description.key)
     ]
 
 
@@ -108,7 +109,7 @@ class BaseEntity(CoordinatorEntity["AuxCloudCoordinator"]):
         try:
             await self.coordinator.async_set_device_params(self._device_id, params)
         except CommandRefusedError as err:
-            raise HomeAssistantError(
+            raise ServiceValidationError(
                 translation_domain=DOMAIN,
                 translation_key=err.translation_key,
             ) from err

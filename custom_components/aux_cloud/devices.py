@@ -120,13 +120,58 @@ HP_WATER_FAST_HOTWATER = "hp_fast_hotwater"
 HP_WATER_FAST_HOTWATER_ON = {HP_WATER_FAST_HOTWATER: 1}
 HP_WATER_FAST_HOTWATER_OFF = {HP_WATER_FAST_HOTWATER: 0}
 
+# Dehumidifier constants
+# The dehumidifier reports its state packed into the hex `status_data` blob,
+# which normalization expands into the plain parameters commands use.
+DM_POWER = "dm_pwr"
+DM_MODE = "dm_mode"
+DM_FAN_SPEED = "dm_mark"
+DM_HUMIDITY_TARGET = "dm_humidity"
+DM_HUMIDITY_AMBIENT = "env_humidity"
+DM_WATER_PUMP = "water_pump"
+DM_HEALTH = "health"
+DM_CHILD_LOCK = AC_CHILD_LOCK
+# AC Freedom spells the filter parameter this way.
+DM_FILTER = "filer_warn"
+DM_STATUS = "status_data"
+DM_SUPPORT = AC_SUPPORT_FUNC
+DM_ERROR_CODE = "dm_errcode"
+# AC Freedom adds this to every dehumidifier command and status query.
+DM_MODEL = "model"
+DM_MODEL_VALUE = 7
+
+DM_MODE_SMART = 0
+DM_MODE_CONTINUOUS = 1
+DM_MODE_ECO = 2
+DM_MODE_MANUAL = 3
+DM_MODE_QUIET = 4
+DM_MODE_DRYING = 5
+
+DM_FAN_LOW = 1
+DM_FAN_MEDIUM = 3
+DM_FAN_HIGH = 5
+
+DM_HUMIDITY_MIN = 30
+DM_HUMIDITY_MAX = 80
+DM_HUMIDITY_STEP = 5
+
+# Modes where AC Freedom locks the target humidity or the fan speed.
+DM_FIXED_HUMIDITY_MODES = (DM_MODE_CONTINUOUS, DM_MODE_DRYING)
+DM_FIXED_FAN_MODES = (DM_MODE_DRYING,)
+
+DM_ERROR_REFRIGERANT_PROTECTION = 26
+DM_ERROR_FLOOD_PROTECTION = 39
+
+DM_FILTER_NEEDS_CLEANING = 0x80
+DM_FILTER_RUNTIME_MASK = 0x7F
+
 HEAT_PUMP_PRODUCT_IDS = ("000000000000000000000000c3aa0000",)
+DEHUMIDIFIER_PRODUCT_IDS = ("00000000000000000000000082af0000",)
 
 STANDARD_AC_PRODUCT_IDS = (
     "000000000000000000000000c0620000",
     "0000000000000000000000002a4e0000",
     "0000000000000000000000007faf0000",
-    "00000000000000000000000082af0000",
 )
 TEMPDEC_AC_PRODUCT_IDS = ("0000000000000000000000001f620000",)
 EXTENDED_FAN_AC_PRODUCT_IDS = (
@@ -244,6 +289,36 @@ HP_WRITABLE_PARAMS = (
     HP_WATER_POWER,
 )
 
+DM_PARAMS = (
+    DM_POWER,
+    DM_MODE,
+    DM_FAN_SPEED,
+    DM_HUMIDITY_TARGET,
+    DM_HUMIDITY_AMBIENT,
+    DM_CHILD_LOCK,
+    DM_WATER_PUMP,
+    DM_HEALTH,
+    DM_FILTER,
+    DM_ERROR_CODE,
+)
+DM_SPECIAL_PARAMS = (DM_STATUS, DM_SUPPORT, DM_ERROR_CODE)
+DM_WRITABLE_PARAMS = (
+    DM_POWER,
+    DM_MODE,
+    DM_FAN_SPEED,
+    DM_HUMIDITY_TARGET,
+    DM_CHILD_LOCK,
+    DM_WATER_PUMP,
+    DM_HEALTH,
+    DM_FILTER,
+)
+# The modes and fan speeds AC Freedom offers, in its order. `support_func`
+# narrows them per unit.
+DM_MODES = (DM_MODE_MANUAL, DM_MODE_CONTINUOUS, DM_MODE_DRYING)
+DM_FAN_SPEEDS = (DM_FAN_LOW, DM_FAN_MEDIUM, DM_FAN_HIGH)
+# Bits of `support_func` byte 2.
+DM_SUPPORT_FUNCTION_BITS = {DM_CHILD_LOCK: 0, DM_WATER_PUMP: 1, DM_HEALTH: 2}
+
 STANDARD_AC_MODES = (0, 1, 2, 3, 4)
 NO_AUTO_AC_MODES = (0, 1, 2, 3)
 STANDARD_FAN_SPEEDS = (0, 1, 2, 3, 4, 5)
@@ -262,6 +337,7 @@ class DeviceType(StrEnum):
     """Device families exposed by the public AUX client contract."""
 
     AIR_CONDITIONER = "ac"
+    DEHUMIDIFIER = "dehumidifier"
     HEAT_PUMP = "heat_pump"
     UNKNOWN = "unknown"
 
@@ -289,8 +365,11 @@ class ProductProfile:
             return []
         if self.device_type is DeviceType.HEAT_PUMP and is_v3_heat_pump(_device):
             return [list(query) for query in V3_HEAT_PUMP_QUERIES]
-        # Special parameters are single-parameter reads, as AC Freedom sends them.
-        return [[], *([param] for param in self.special_params)]
+        # AC Freedom reads each special parameter in its own GET.
+        special_queries = [[param] for param in self.special_params]
+        if self.device_type is DeviceType.DEHUMIDIFIER:
+            return special_queries
+        return [[], *special_queries]
 
     def followup_param_queries(self, params: Mapping[str, Any]) -> list[list[str]]:
         """Return queries that depend on capabilities read during bootstrap."""
@@ -307,7 +386,20 @@ class ProductProfile:
         """
         if self.function_frames:
             return _plan_anti_freeze_commands(device, values)
+        if self.device_type is DeviceType.DEHUMIDIFIER:
+            return _plan_dehumidifier_commands(device, values)
         return [dict(values)]
+
+    def prepare_query(
+        self, _device: AuxDevice, params: list[str]
+    ) -> tuple[list[str], list[Any] | None]:
+        """Apply product-specific adjustments to a parameter GET."""
+        if self.device_type is DeviceType.DEHUMIDIFIER and params:
+            return [*params, DM_MODEL], [
+                *([{"idx": 1, "val": 0}] for _ in params),
+                [{"idx": 1, "val": DM_MODEL_VALUE}],
+            ]
+        return list(params), None
 
     def prepare_command(
         self,
@@ -329,6 +421,12 @@ class ProductProfile:
         ):
             prepared_params.append(AC_INDOOR_FUNC_FRAME)
             prepared_vals.append([{"idx": 1, "val": AC_INDOOR_FUNC_FRAME_SYNC}])
+        if (
+            self.device_type is DeviceType.DEHUMIDIFIER
+            and DM_MODEL not in prepared_params
+        ):
+            prepared_params.append(DM_MODEL)
+            prepared_vals.append([{"idx": 1, "val": DM_MODEL_VALUE}])
         return prepared_params, prepared_vals
 
     def fallback_param_queries(self, _device: AuxDevice) -> list[list[str]]:
@@ -347,7 +445,19 @@ class ProductProfile:
             return AC_INDOOR_FUNC4
         if self.device_type is DeviceType.AIR_CONDITIONER:
             return _invalid_ac_command_parameter(self, values)
+        if self.device_type is DeviceType.DEHUMIDIFIER:
+            return _invalid_dehumidifier_command_parameter(self, values)
         return None
+
+    def supports_param(self, device: Mapping[str, Any], param: str) -> bool:
+        """Return whether a unit reports support for an optional parameter."""
+        if (
+            self.device_type is not DeviceType.DEHUMIDIFIER
+            or param not in DM_SUPPORT_FUNCTION_BITS
+        ):
+            return True
+        functions = dehumidifier_supported_functions(device)
+        return functions is None or param in functions
 
 
 def _ac_profile(
@@ -450,6 +560,16 @@ HEAT_PUMP_PROFILE = ProductProfile(
     device_type=DeviceType.HEAT_PUMP,
     writable_params=HP_WRITABLE_PARAMS,
 )
+DEHUMIDIFIER_PROFILE = ProductProfile(
+    product_ids=DEHUMIDIFIER_PRODUCT_IDS,
+    model_name="AUX Dehumidifier",
+    params=DM_PARAMS,
+    special_params=DM_SPECIAL_PARAMS,
+    device_type=DeviceType.DEHUMIDIFIER,
+    writable_params=DM_WRITABLE_PARAMS,
+    hvac_modes=DM_MODES,
+    fan_speeds=DM_FAN_SPEEDS,
+)
 DEFAULT_PROFILE = ProductProfile(
     product_ids=(),
     model_name="Unknown",
@@ -466,6 +586,7 @@ PRODUCT_PROFILES = (
     MULTI_SPLIT_AC_PROFILE,
     SUBDEVICE_AC_PROFILE,
     HEAT_PUMP_PROFILE,
+    DEHUMIDIFIER_PROFILE,
 )
 PROFILE_BY_PRODUCT_ID = {
     product_id: profile
@@ -507,6 +628,162 @@ def _invalid_ac_command_parameter(
     return None
 
 
+def _invalid_dehumidifier_command_parameter(
+    profile: ProductProfile, values: Mapping[str, Any]
+) -> str | None:
+    """Return the first invalid dehumidifier command value."""
+    mode = values.get(DM_MODE)
+    if mode is not None and mode not in profile.hvac_modes:
+        return DM_MODE
+    fan_speed = values.get(DM_FAN_SPEED)
+    if fan_speed is not None and fan_speed not in profile.fan_speeds:
+        return DM_FAN_SPEED
+    humidity = values.get(DM_HUMIDITY_TARGET)
+    if humidity is not None and (
+        not isinstance(humidity, int)
+        or not DM_HUMIDITY_MIN <= humidity <= DM_HUMIDITY_MAX
+    ):
+        return DM_HUMIDITY_TARGET
+    return None
+
+
+def _hex_bytes(value: object) -> bytes | None:
+    """Decode an AUX hex byte string, or return None when it is malformed."""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        return bytes.fromhex(value.strip())
+    except ValueError:
+        return None
+
+
+def decode_dehumidifier_status(status_data: object) -> dict[str, int] | None:
+    """Expand the dehumidifier `status_data` blob into plain parameters."""
+    raw = _hex_bytes(status_data)
+    if raw is None or len(raw) < 7:
+        return None
+    return {
+        DM_POWER: raw[0] & 1,
+        DM_MODE: raw[1] & 7,
+        DM_FAN_SPEED: raw[2] & 7,
+        DM_HUMIDITY_TARGET: raw[3],
+        DM_CHILD_LOCK: raw[4] & 1,
+        DM_WATER_PUMP: raw[4] >> 1 & 1,
+        DM_HEALTH: raw[4] >> 2 & 1,
+        DM_HUMIDITY_AMBIENT: raw[5],
+        # Bit 7: the filter needs cleaning. Bits 0-6: filter runtime percent.
+        DM_FILTER: (raw[4] >> 3 & 1) << 7 | raw[6] & DM_FILTER_RUNTIME_MASK,
+    }
+
+
+def expand_packed_params(
+    device: Mapping[str, Any], params: Mapping[str, Any]
+) -> dict[str, Any]:
+    """Return params with a dehumidifier status blob replaced by its fields."""
+    expanded = dict(params)
+    if (
+        DM_STATUS in expanded
+        and get_device_profile(device).device_type is DeviceType.DEHUMIDIFIER
+    ):
+        decoded = decode_dehumidifier_status(expanded.pop(DM_STATUS))
+        if decoded is not None:
+            expanded.update(decoded)
+    return expanded
+
+
+def _dehumidifier_support_bits(
+    device: Mapping[str, Any], index: int, bits: Mapping[Any, int]
+) -> set[Any] | None:
+    """Return the entries whose bit is set in one `support_func` byte."""
+    raw = _hex_bytes(device.get("params", {}).get(DM_SUPPORT))
+    if raw is None or len(raw) <= index:
+        return None
+    return {key for key, bit in bits.items() if raw[index] >> bit & 1}
+
+
+def dehumidifier_modes(device: Mapping[str, Any]) -> tuple[int, ...]:
+    """Return the dehumidifier modes this unit supports, in AC Freedom order."""
+    profile = get_device_profile(device)
+    supported = _dehumidifier_support_bits(
+        device, 0, {mode: mode for mode in profile.hvac_modes}
+    )
+    return tuple(
+        mode for mode in profile.hvac_modes if supported is None or mode in supported
+    )
+
+
+def dehumidifier_fan_speeds(device: Mapping[str, Any]) -> tuple[int, ...]:
+    """Return the dehumidifier fan speeds this unit supports."""
+    profile = get_device_profile(device)
+    supported = _dehumidifier_support_bits(
+        device, 1, {speed: speed for speed in profile.fan_speeds}
+    )
+    return tuple(
+        speed for speed in profile.fan_speeds if supported is None or speed in supported
+    )
+
+
+def dehumidifier_supported_functions(device: Mapping[str, Any]) -> set[str] | None:
+    """Return the optional switches a unit supports, or None when unknown."""
+    return _dehumidifier_support_bits(device, 2, DM_SUPPORT_FUNCTION_BITS)
+
+
+def dehumidifier_protection_active(
+    params: Mapping[str, Any], error_code: int
+) -> bool | None:
+    """Return whether `dm_errcode` reports a protection condition."""
+    value = params.get(DM_ERROR_CODE)
+    if value is None:
+        return None
+    raw = _hex_bytes(value)
+    if raw is None:
+        # An empty or zero code means no fault.
+        return False
+    # Byte 0 is a header; AC Freedom checks the codes that follow it.
+    return error_code in raw[1:]
+
+
+def _dehumidifier_refusal(params: Mapping[str, Any], param: str) -> str | None:
+    """Return why AC Freedom greys out one dehumidifier control, if it does."""
+    mode = params.get(DM_MODE)
+    if param not in (DM_POWER, DM_CHILD_LOCK, DM_WATER_PUMP) and (
+        dehumidifier_protection_active(params, DM_ERROR_FLOOD_PROTECTION)
+    ):
+        return "dehumidifier_flood_protection"
+    if param not in (DM_POWER, DM_CHILD_LOCK) and dehumidifier_protection_active(
+        params, DM_ERROR_REFRIGERANT_PROTECTION
+    ):
+        return "dehumidifier_refrigerant_protection"
+    if param == DM_FAN_SPEED and mode in DM_FIXED_FAN_MODES:
+        return "dehumidifier_fan_speed_fixed"
+    if param == DM_HUMIDITY_TARGET and mode in DM_FIXED_HUMIDITY_MODES:
+        return "dehumidifier_humidity_fixed"
+    if param in (DM_MODE, DM_FAN_SPEED) and params.get(DM_POWER) == 0:
+        return "dehumidifier_off"
+    if param != DM_CHILD_LOCK and params.get(DM_CHILD_LOCK) == 1:
+        return "dehumidifier_child_lock"
+    return None
+
+
+def _plan_dehumidifier_commands(
+    device: AuxDevice, values: Mapping[str, Any]
+) -> list[dict[str, Any]]:
+    """Apply AC Freedom's dehumidifier rules to one requested change."""
+    params = device.get("params", {})
+    for param in values:
+        if refusal := _dehumidifier_refusal(params, param):
+            raise CommandRefusedError(refusal)
+    command = dict(values)
+    if (
+        command.get(DM_MODE) == DM_MODE_DRYING
+        and params.get(DM_FAN_SPEED) != DM_FAN_HIGH
+    ):
+        # Drying runs at high fan speed. AC Freedom sends the speed as the hex
+        # string "05" here; the integer matches its fan-speed command.
+        command[DM_FAN_SPEED] = DM_FAN_HIGH
+    return [command]
+
+
 def encode_ac_temperature_command(
     device: AuxDevice, temperature_c: float
 ) -> dict[str, int]:
@@ -533,16 +810,6 @@ def encode_ac_temperature_command(
         }
 
     return {AC_TEMPERATURE_TARGET: target_x10}
-
-
-def _hex_bytes(value: object) -> bytes | None:
-    """Decode an AUX hex byte string, or return None when it is malformed."""
-    if not isinstance(value, str) or not value.strip():
-        return None
-    try:
-        return bytes.fromhex(value.strip())
-    except ValueError:
-        return None
 
 
 def supports_anti_freeze(params: Mapping[str, Any]) -> bool:
@@ -673,6 +940,10 @@ def normalize_device_params(device: AuxDevice) -> None:
     profile = get_device_profile(device)
     _normalize_ac_temperature(params, profile.half_degree_via_flag, profile.device_type)
     _normalize_heat_pump_tank_temperature(device, params)
+    if DM_STATUS in params:
+        expanded = expand_packed_params(device, params)
+        params.clear()
+        params.update(expanded)
 
 
 def _normalize_ac_temperature(

@@ -1,5 +1,16 @@
 {
   "entity": {
+    "binary_sensor": {
+      "filter_needs_cleaning": {
+        "default": "mdi:air-filter"
+      },
+      "flood_protection": {
+        "default": "mdi:water-alert"
+      },
+      "refrigerant_protection": {
+        "default": "mdi:snowflake-alert"
+      }
+    },
     "climate": {
       "aux_ac": {
         "default": "mdi:air-conditioner",
@@ -14,6 +25,23 @@
       },
       "aux_heater": {
         "default": "mdi:hvac"
+      }
+    },
+    "humidifier": {
+      "aux_dehumidifier": {
+        "default": "mdi:air-humidifier",
+        "state_attributes": {
+          "mode": {
+            "state": {
+              "continuous": "mdi:water-sync",
+              "drying": "mdi:tshirt-crew",
+              "manual": "mdi:hand-back-right",
+              "quiet": "mdi:volume-off",
+              "eco": "mdi:leaf",
+              "smart": "mdi:brain"
+            }
+          }
+        }
       }
     },
     "number": {
@@ -37,6 +65,9 @@
           "user_defined": "mdi:account-cog"
         }
       },
+      "aux_select_dehumidifier_fan_speed": {
+        "default": "mdi:fan"
+      },
       "aux_select_qtmode": {
         "default": "mdi:volume-mute",
         "state": {
@@ -55,6 +86,9 @@
       },
       "err_flag": {
         "default": "mdi:alert-circle"
+      },
+      "filter_runtime": {
+        "default": "mdi:air-filter"
       },
       "hot_water_temperature": {
         "default": "mdi:thermometer-water"
@@ -108,6 +142,9 @@
       },
       "aux_anti_freeze_heating": {
         "default": "mdi:snowflake-thermometer"
+      },
+      "aux_water_pump": {
+        "default": "mdi:pump"
       }
     },
     "water_heater": {

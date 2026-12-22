@@ -1,6 +1,6 @@
 # AUX Cloud Integration for Home Assistant
 
-Unofficial Home Assistant integration for AUX Cloud appliances, including AUX air conditioners and AUX heat pumps. AUX Cloud is based on the BroadLink cloud platform, so this integration communicates with the cloud service used by the mobile app instead of replacing the device Wi-Fi module.
+Unofficial Home Assistant integration for AUX Cloud appliances, including AUX air conditioners, heat pumps and dehumidifiers. AUX Cloud is based on the BroadLink cloud platform, so this integration communicates with the cloud service used by the mobile app instead of replacing the device Wi-Fi module.
 
 The implementation is based on BroadLink public SDK documentation and reverse engineering of the AUX/AC Freedom Android app.
 
@@ -15,7 +15,7 @@ The implementation is based on BroadLink public SDK documentation and reverse en
 - Native reauthentication, reconfiguration, and redacted diagnostics.
 - Support for personal and shared AUX Cloud devices.
 - Dynamic device discovery: devices added in AUX Cloud appear without reloading Home Assistant.
-- Product profiles for AUX air conditioners and heat pumps, including v3 heat-pump quirks.
+- Product profiles for AUX air conditioners, heat pumps and dehumidifiers, including v3 heat-pump quirks.
 - Daily and lifetime energy consumption sensors for air conditioners, read from the cloud statistics service behind the AC Freedom energy screen.
 - Localized config, entity, and exception text in English, Polish, and Greek.
 
@@ -116,7 +116,7 @@ Credentials are stored in Home Assistant config entry storage. Existing email en
 
 ## Usage
 
-After setting up the integration, audited AUX device profiles expose climate, water heater, sensor, switch, select, and number entities as applicable. Unknown product IDs remain visible in diagnostics but do not receive controls until their protocol has been reviewed.
+After setting up the integration, audited AUX device profiles expose climate, humidifier, water heater, sensor, binary sensor, switch, select, and number entities as applicable. Unknown product IDs remain visible in diagnostics but do not receive controls until their protocol has been reviewed.
 
 You can control them through:
 
@@ -195,7 +195,7 @@ If you log in through the mobile app and the cloud invalidates the previous sess
 
 Known product IDs:
 
-- Standard air conditioners: `c0620000`, `2a4e0000`, `7faf0000`, `82af0000`
+- Standard air conditioners: `c0620000`, `2a4e0000`, `7faf0000`
 - Half-degree air conditioner: `1f620000`
 - Air conditioners without auto mode and with extended fan levels: `28620000`,
   `c5510000`
@@ -204,6 +204,9 @@ Known product IDs:
   low/medium/high fan controls)
 - Air-conditioner sub-device: `c9100100` (limited safe parameter set)
 - Heat pumps: `c3aa0000`
+- Dehumidifier: `82af0000` (dehumidifier entity with target humidity and
+  manual/continuous/drying modes, fan speed, water pump, health and child lock
+  switches, room humidity, filter and protection sensors; untested on hardware)
 
 The product profiles expose only controls verified from the AC Freedom app.
 Unsupported modes, fan values, swing axes, and parameters are rejected before a

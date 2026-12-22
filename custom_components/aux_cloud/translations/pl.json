@@ -113,6 +113,24 @@
     },
     "anti_freeze_state_unknown": {
       "message": "Klimatyzator nie zgłosił jeszcze stanu ogrzewania 8°C"
+    },
+    "dehumidifier_flood_protection": {
+      "message": "Osuszacz jest w trybie ochrony przed zalaniem. Można zmienić tylko zasilanie, blokadę rodzicielską i pompę wody."
+    },
+    "dehumidifier_refrigerant_protection": {
+      "message": "Osuszacz jest w trybie ochrony czynnika chłodniczego. Można zmienić tylko zasilanie i blokadę rodzicielską."
+    },
+    "dehumidifier_fan_speed_fixed": {
+      "message": "W trybie suszenia nie można zmienić prędkości wentylatora."
+    },
+    "dehumidifier_humidity_fixed": {
+      "message": "W trybie ciągłym i suszenia nie można zmienić docelowej wilgotności."
+    },
+    "dehumidifier_off": {
+      "message": "Najpierw włącz osuszacz."
+    },
+    "dehumidifier_child_lock": {
+      "message": "Najpierw wyłącz blokadę rodzicielską."
     }
   },
   "selector": {
@@ -126,6 +144,17 @@
     }
   },
   "entity": {
+    "binary_sensor": {
+      "filter_needs_cleaning": {
+        "name": "Filtr wymaga czyszczenia"
+      },
+      "flood_protection": {
+        "name": "Ochrona przed zalaniem"
+      },
+      "refrigerant_protection": {
+        "name": "Ochrona czynnika chłodniczego"
+      }
+    },
     "sensor": {
       "ambient_temperature": {
         "name": "Temperatura otoczenia"
@@ -144,6 +173,12 @@
       },
       "energy_today": {
         "name": "Energia dzisiaj"
+      },
+      "room_humidity": {
+        "name": "Wilgotność w pomieszczeniu"
+      },
+      "filter_runtime": {
+        "name": "Czas pracy filtra"
       }
     },
     "water_heater": {
@@ -162,6 +197,23 @@
       },
       "aux_ac": {
         "name": "Klimatyzator"
+      }
+    },
+    "humidifier": {
+      "aux_dehumidifier": {
+        "name": "Osuszacz",
+        "state_attributes": {
+          "mode": {
+            "state": {
+              "smart": "Inteligentny",
+              "continuous": "Ciągły",
+              "eco": "Eko",
+              "manual": "Ręczny",
+              "quiet": "Cichy",
+              "drying": "Suszenie"
+            }
+          }
+        }
       }
     },
     "select": {
@@ -186,6 +238,14 @@
           "level_7": "Ustawienie 7",
           "level_8": "Ustawienie 8",
           "user_defined": "Ustawione przez użytkownika"
+        }
+      },
+      "aux_select_dehumidifier_fan_speed": {
+        "name": "Prędkość wentylatora",
+        "state": {
+          "low": "Niska",
+          "medium": "Średnia",
+          "high": "Wysoka"
         }
       }
     },
@@ -234,6 +294,9 @@
       },
       "aux_anti_freeze_heating": {
         "name": "Ogrzewanie 8°C"
+      },
+      "aux_water_pump": {
+        "name": "Pompa wody"
       }
     },
     "number": {

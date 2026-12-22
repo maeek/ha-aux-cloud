@@ -113,6 +113,24 @@
     },
     "anti_freeze_state_unknown": {
       "message": "The air conditioner has not reported its 8°C heating state yet"
+    },
+    "dehumidifier_flood_protection": {
+      "message": "The dehumidifier is in flood protection. Only power, child lock and the water pump can be changed."
+    },
+    "dehumidifier_refrigerant_protection": {
+      "message": "The dehumidifier is in refrigerant protection. Only power and child lock can be changed."
+    },
+    "dehumidifier_fan_speed_fixed": {
+      "message": "The fan speed can't be changed in drying mode."
+    },
+    "dehumidifier_humidity_fixed": {
+      "message": "The target humidity can't be changed in continuous or drying mode."
+    },
+    "dehumidifier_off": {
+      "message": "Turn the dehumidifier on first."
+    },
+    "dehumidifier_child_lock": {
+      "message": "Turn off the child lock first."
     }
   },
   "selector": {
@@ -126,6 +144,17 @@
     }
   },
   "entity": {
+    "binary_sensor": {
+      "filter_needs_cleaning": {
+        "name": "Filter needs cleaning"
+      },
+      "flood_protection": {
+        "name": "Flood protection"
+      },
+      "refrigerant_protection": {
+        "name": "Refrigerant protection"
+      }
+    },
     "sensor": {
       "ambient_temperature": {
         "name": "Ambient Temperature"
@@ -147,6 +176,12 @@
       },
       "energy_today": {
         "name": "Energy Today"
+      },
+      "room_humidity": {
+        "name": "Room humidity"
+      },
+      "filter_runtime": {
+        "name": "Filter runtime"
       }
     },
     "water_heater": {
@@ -179,6 +214,23 @@
         }
       }
     },
+    "humidifier": {
+      "aux_dehumidifier": {
+        "name": "Dehumidifier",
+        "state_attributes": {
+          "mode": {
+            "state": {
+              "smart": "Smart",
+              "continuous": "Continuous",
+              "eco": "Eco",
+              "manual": "Manual",
+              "quiet": "Quiet",
+              "drying": "Drying"
+            }
+          }
+        }
+      }
+    },
     "select": {
       "aux_select_qtmode": {
         "name": "Quiet Mode",
@@ -201,6 +253,14 @@
           "level_7": "Setting 7",
           "level_8": "Setting 8",
           "user_defined": "User Defined"
+        }
+      },
+      "aux_select_dehumidifier_fan_speed": {
+        "name": "Fan speed",
+        "state": {
+          "low": "Low",
+          "medium": "Medium",
+          "high": "High"
         }
       }
     },
@@ -249,6 +309,9 @@
       },
       "aux_anti_freeze_heating": {
         "name": "8°C Heating"
+      },
+      "aux_water_pump": {
+        "name": "Water pump"
       }
     },
     "number": {

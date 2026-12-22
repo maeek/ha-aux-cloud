@@ -9,7 +9,7 @@ from typing import Any, cast
 
 from .api.models import AuxDevice, DeviceUpdate
 from .const import MAX_FAILED_POLLS
-from .devices import AC_TEMPERATURE_AMBIENT
+from .devices import AC_TEMPERATURE_AMBIENT, expand_packed_params
 
 _AVAILABILITY = "__availability__"
 _MISSING = object()
@@ -152,8 +152,17 @@ class AccountState:
             if update.cached and tracking.awaiting_inventory_params
             else update.params
         )
+        # Packed status blobs are expanded first so recent commands can
+        # supersede the individual fields they carry.
         cleaned = self._filter_stale_push_values(
-            {key: value for key, value in params.items() if key not in {"did", "pid"}},
+            expand_packed_params(
+                current,
+                {
+                    key: value
+                    for key, value in params.items()
+                    if key not in {"did", "pid"}
+                },
+            ),
             tracking.pending_writes,
         )
         previous = current.get("params", {})
