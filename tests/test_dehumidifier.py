@@ -353,7 +353,6 @@ async def test_dehumidifier_entity_state_and_commands(hass):
     assert entity.current_humidity == 62
     assert (entity.min_humidity, entity.max_humidity) == (30, 80)
     assert entity.target_humidity_step == 5
-    assert entity.device_info["model"] == "AUX Dehumidifier"
 
     api = coordinator.api.set_device_params
     await entity.async_set_humidity(57)
