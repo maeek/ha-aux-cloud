@@ -12,6 +12,8 @@ from .api.models import AuxDevice
 
 AUX_PROTOCOL_VERSION: Final = "_aux_protocol_version"
 AUX_QUERY_FAILURES: Final = "_aux_query_failures"
+# Set when a unit answered the capability query without reporting any.
+AUX_SUPPORT_UNREPORTED: Final = "_aux_support_unreported"
 
 _MAX_COOKIE_BYTES = 512 * 1024
 _MAX_COOKIE_PROFILE_PARAMS = 512

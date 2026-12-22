@@ -49,6 +49,7 @@ class AuxDevice(TypedDict, total=False):
     profile: ProductProfile
     _aux_protocol_version: int
     _aux_query_failures: list[dict[str, Any]]
+    _aux_support_unreported: bool
 
 
 @dataclass(frozen=True, slots=True)

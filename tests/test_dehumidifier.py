@@ -13,6 +13,8 @@ import custom_components.aux_cloud.humidifier as humidifier_platform
 import custom_components.aux_cloud.select as select_platform
 import custom_components.aux_cloud.sensor as sensor_platform
 import custom_components.aux_cloud.switch as switch_platform
+from custom_components.aux_cloud.api import AuxNetworkError
+from custom_components.aux_cloud.api.errors import AuxDeviceError
 from custom_components.aux_cloud.api.models import DeviceUpdate
 from custom_components.aux_cloud.devices import (
     AC_MODE_SPECIAL,
@@ -486,4 +488,99 @@ async def test_offline_start_waits_for_reported_support(hass):
         DM_WATER_PUMP
     ]
     assert selects.call_args.args[0][0].options == ["low"]
+    _unload(entry)
+
+
+async def _scan(coordinator, support):
+    """Run one inventory scan whose support query has the given outcome."""
+    control = FakeInitialParamsControl(
+        {
+            (DM_STATUS,): {DM_STATUS: APP_SAMPLE_STATUS},
+            (DM_SUPPORT,): support,
+            (DM_ERROR_CODE,): {DM_ERROR_CODE: "0000"},
+        }
+    )
+    devices = await DeviceInventory(
+        FakeInventorySession(_api_dehumidifier()), control
+    ).get_devices("family1")
+    coordinator._state.reconcile(
+        devices, complete=True, scan_revision=coordinator._state.revision
+    )
+    coordinator._publish_devices()
+
+
+async def _optional_controls(hass, coordinator):
+    """Set up both platforms and return a reader for the controls they added."""
+    entry = SimpleNamespace(runtime_data=coordinator, async_on_unload=MagicMock())
+    added = MagicMock()
+    await switch_platform.async_setup_entry(hass, entry, added)
+    await select_platform.async_setup_entry(hass, entry, added)
+
+    def controls():
+        entities = [entity for call in added.call_args_list for entity in call.args[0]]
+        return {
+            entity.entity_description.key: getattr(entity, "_attr_options", None)
+            for entity in entities
+        }
+
+    return entry, controls
+
+
+ALL_CONTROLS = {
+    DM_CHILD_LOCK: None,
+    DM_WATER_PUMP: None,
+    DM_HEALTH: None,
+    DM_FAN_SPEED: ["low", "medium", "high"],
+}
+
+
+@pytest.mark.parametrize(
+    "failure", [AuxNetworkError("timeout"), AuxDeviceError(code=-3)]
+)
+async def test_failed_support_query_is_retried_before_adding_controls(hass, failure):
+    """One failed query must not add controls the unit does not have."""
+    offline = _api_dehumidifier()
+    offline.update(state=0, params={})
+    coordinator = _coordinator(hass, offline)
+    entry, controls = await _optional_controls(hass, coordinator)
+
+    await _scan(coordinator, failure)
+    assert controls() == {}
+    await _scan(coordinator, {DM_SUPPORT: "080202"})
+    expected = {DM_WATER_PUMP: None, DM_FAN_SPEED: ["low"]}
+    assert controls() == expected
+    # A later failure neither removes nor duplicates them.
+    await _scan(coordinator, failure)
+    assert controls() == expected
+    _unload(entry)
+
+
+async def test_pushed_error_code_does_not_decide_support(hass):
+    """A push before the first scan says nothing about optional controls."""
+    offline = _api_dehumidifier()
+    offline.update(state=0, params={})
+    coordinator = _coordinator(hass, offline)
+    entry, controls = await _optional_controls(hass, coordinator)
+
+    coordinator._state.apply_updates(
+        [DeviceUpdate(offline["endpointId"], {DM_ERROR_CODE: "0000"}, available=True)]
+    )
+    coordinator._publish_devices()
+    params = coordinator.get_device_by_endpoint_id(offline["endpointId"])["params"]
+    assert params == {DM_ERROR_CODE: "0000"}
+    assert controls() == {}
+    await _scan(coordinator, {DM_SUPPORT: "080202"})
+    assert controls() == {DM_WATER_PUMP: None, DM_FAN_SPEED: ["low"]}
+    _unload(entry)
+
+
+@pytest.mark.parametrize("answer", [{}, AuxDeviceError(code=-49025)])
+async def test_unit_without_support_bitmap_keeps_all_controls(hass, answer):
+    """A unit that answers without a bitmap keeps every optional control."""
+    offline = _api_dehumidifier()
+    offline.update(state=0, params={})
+    coordinator = _coordinator(hass, offline)
+    entry, controls = await _optional_controls(hass, coordinator)
+    await _scan(coordinator, answer)
+    assert controls() == ALL_CONTROLS
     _unload(entry)

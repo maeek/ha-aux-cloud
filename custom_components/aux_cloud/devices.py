@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
 
 from .api.models import AuxDevice
-from .device_metadata import get_protocol_version
+from .device_metadata import AUX_SUPPORT_UNREPORTED, get_protocol_version
 
 # Common constants
 AUX_MODE = "ac_mode"
@@ -519,10 +519,20 @@ class ProductProfile:
         """Return whether a unit has answered which optional controls it has."""
         if self.device_type is not DeviceType.DEHUMIDIFIER:
             return True
-        # Support is queried just before the error code in every scan, so an error
-        # code without a support bitmap means the unit does not report one.
-        params = device.get("params", {})
-        return DM_SUPPORT in params or DM_ERROR_CODE in params
+        return (
+            DM_SUPPORT in device.get("params", {})
+            or device.get(AUX_SUPPORT_UNREPORTED) is True
+        )
+
+    def support_unreported(
+        self, params: Mapping[str, Any], failed_params: Collection[str]
+    ) -> bool:
+        """Return whether a completed scan shows the unit reports no support bitmap."""
+        return (
+            self.device_type is DeviceType.DEHUMIDIFIER
+            and DM_SUPPORT not in params
+            and DM_SUPPORT not in failed_params
+        )
 
     def supports_param(self, device: Mapping[str, Any], param: str) -> bool:
         """Return whether a unit reports support for an optional parameter."""

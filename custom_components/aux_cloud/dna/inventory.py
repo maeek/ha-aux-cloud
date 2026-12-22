@@ -11,6 +11,7 @@ from ..api.models import AuxDevice
 from ..device_metadata import (
     AUX_PROTOCOL_VERSION,
     AUX_QUERY_FAILURES,
+    AUX_SUPPORT_UNREPORTED,
     set_protocol_version,
 )
 from ..devices import (
@@ -22,7 +23,9 @@ from .codec import build_directive_header
 from .http import DnaHttp
 
 _LOGGER = logging.getLogger(__name__)
-_VERSIONED_QUERY_REQUIRED = -49025
+_UNSUPPORTED_QUERY = -49025
+# Legacy queries are unsupported on heat pumps that need versioned ones.
+_VERSIONED_QUERY_REQUIRED = _UNSUPPORTED_QUERY
 _DEVICE_QUERY_CONCURRENCY = 4
 
 
@@ -174,6 +177,18 @@ class DeviceInventory:
             device.pop(AUX_QUERY_FAILURES, None)
         if not params:
             return
+
+        # A rejected query is an answer too; any other failure may be temporary.
+        failed_params = {
+            param
+            for failure in query_failures
+            if failure["code"] != _UNSUPPORTED_QUERY
+            for param in failure["params"]
+        }
+        if get_device_profile(device).support_unreported(params, failed_params):
+            device[AUX_SUPPORT_UNREPORTED] = True
+        else:
+            device.pop(AUX_SUPPORT_UNREPORTED, None)
 
         set_protocol_version(device, params.get("ver"))
         cache_key = _protocol_cache_key(device)
