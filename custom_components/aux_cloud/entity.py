@@ -128,6 +128,11 @@ class BaseEntity(CoordinatorEntity["AuxCloudCoordinator"]):
             ) from err
 
 
+def capabilities_known(device: AuxDevice) -> bool:
+    """Return whether the optional controls of a device can be decided yet."""
+    return get_device_profile(device).capabilities_known(device)
+
+
 def setup_dynamic_entities(
     entry: ConfigEntry,
     coordinator: AuxCloudCoordinator,

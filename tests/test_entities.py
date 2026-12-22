@@ -20,6 +20,7 @@ from homeassistant.util.unit_system import METRIC_SYSTEM, US_CUSTOMARY_SYSTEM
 import custom_components.aux_cloud.climate as climate_platform
 import custom_components.aux_cloud.switch as switch_platform
 import custom_components.aux_cloud.water_heater as water_heater_platform
+from custom_components.aux_cloud.api import AuxApiError
 from custom_components.aux_cloud.climate import (
     AC_DESCRIPTION,
     AuxACClimateEntity,
@@ -541,3 +542,30 @@ async def test_climate_refuses_locked_controls_during_anti_freeze(hass):
     coordinator.api.set_device_params.assert_not_called()
     await climate.async_set_hvac_mode(HVACMode.HEAT)
     assert _sent_commands(coordinator) == [{AC_POWER: 1, AUX_MODE: AC_MODE_HEATING}]
+
+
+async def test_power_off_survives_a_rejected_anti_freeze_frame(hass):
+    """Leaving 8°C heating is best effort; turning the unit off is not."""
+    coordinator = _coordinator(hass, _anti_freeze_ac("20"))
+
+    async def send(_device, params):
+        if AC_INDOOR_FUNC4 in params:
+            raise AuxApiError("rejected")
+        return params
+
+    coordinator.api.set_device_params.side_effect = send
+    climate = AuxACClimateEntity(coordinator, "00001234", AC_DESCRIPTION)
+    await climate.async_turn_off()
+    params = coordinator.get_device_by_endpoint_id("00001234")["params"]
+    assert params[AC_POWER] == 0
+    assert params[AC_INDOOR_FUNC4] == "20"
+
+    # Starting 8°C heating still stops when the frame is rejected.
+    coordinator = _coordinator(hass, _anti_freeze_ac("10"))
+    coordinator.api.set_device_params.side_effect = send
+    switch = AuxAntiFreezeSwitchEntity(
+        coordinator, "00001234", switch_platform.ANTI_FREEZE_DESCRIPTION
+    )
+    with pytest.raises(HomeAssistantError):
+        await switch.async_turn_on()
+    assert _sent_commands(coordinator) == [{AC_INDOOR_FUNC4: "20"}]

@@ -5,6 +5,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+import custom_components.aux_cloud.climate as climate_platform
 import custom_components.aux_cloud.select as select_platform
 import custom_components.aux_cloud.sensor as sensor_platform
 import custom_components.aux_cloud.switch as switch_platform
@@ -16,6 +17,7 @@ from custom_components.aux_cloud.devices import (
     HP_ENERGY_TOTAL,
     HP_ERROR_CODE,
     HP_HEATER_POWER,
+    HP_KEY_STATES,
     HP_MUTE_FRAME,
     HP_PERFORMANCE,
     HP_QUIET_MODE,
@@ -26,6 +28,7 @@ from custom_components.aux_cloud.devices import (
     heat_pump_performance,
 )
 
+from .api_helpers import planned
 from .test_entities import HP_PRODUCT_ID, _ac_device, _coordinator
 
 # Frames bundled with AC Freedom's heat pump page: eco off, quiet mode off/on.
@@ -143,6 +146,12 @@ def test_statistics_query_names_the_main_machine():
             {AUX_ECOMODE: 1},
             {AUX_ECOMODE: 1},
         ),
+        # A plain value left over from an earlier command does not hide the frame.
+        (
+            {AUX_ECOMODE: 1, HP_ECO_FRAME: ECO_FRAME, HP_KEY_STATES: "000044"},
+            {AUX_ECOMODE: 1},
+            {HP_ECO_FRAME: "0102010101000200010000010001"},
+        ),
         ({}, {HP_QUIET_MODE: 2}, {HP_QUIET_MODE: 2}),
         ({HP_ECO_FRAME: 1}, {AUX_ECOMODE: 0}, {AUX_ECOMODE: 0}),
         (
@@ -155,7 +164,7 @@ def test_statistics_query_names_the_main_machine():
 def test_framed_controls_keep_their_timers(params, values, command):
     """Only the flag and level change; units without a frame are unaffected."""
     profile = get_product_profile(HP_PRODUCT_ID)
-    assert profile.plan_commands(_heat_pump(**params), values) == [command]
+    assert planned(profile, _heat_pump(**params), values) == [command]
     assert profile.invalid_command_parameter(command) is None
 
 
@@ -186,6 +195,27 @@ async def test_eco_and_quiet_mode_work_on_framed_units(hass):
     assert quiet.current_option == "quiet_2"
     _unload(switch_entry)
     _unload(select_entry)
+
+
+def test_frame_wins_over_a_leftover_plain_value():
+    """Reading follows the same rule as writing."""
+    profile = get_product_profile(HP_PRODUCT_ID)
+    params = {AUX_ECOMODE: 1, HP_ECO_FRAME: ECO_FRAME}
+    assert profile.read_param(params, AUX_ECOMODE) == 1
+    assert profile.read_param({**params, HP_KEY_STATES: "00"}, AUX_ECOMODE) == 0
+
+
+async def test_eco_preset_follows_the_frame(hass):
+    """The climate preset shows and sets eco on framed units."""
+    coordinator = _coordinator(hass, _heat_pump(**{HP_ECO_FRAME: ECO_FRAME}))
+    entry, climates = await _setup(climate_platform, hass, coordinator)
+    climate = climates.call_args.args[0][0]
+    climate.async_write_ha_state = MagicMock()
+    assert climate.preset_mode == "none"
+    await climate.async_set_preset_mode("eco")
+    climate._handle_coordinator_update()
+    assert climate.preset_mode == "eco"
+    _unload(entry)
 
 
 async def test_heat_pump_sensors_follow_reported_values(hass):

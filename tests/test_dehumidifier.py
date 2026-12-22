@@ -48,7 +48,12 @@ from custom_components.aux_cloud.humidifier import (
     AuxDehumidifierEntity,
 )
 
-from .api_helpers import FakeInitialParamsControl, FakeInventorySession, mock_device
+from .api_helpers import (
+    FakeInitialParamsControl,
+    FakeInventorySession,
+    mock_device,
+    planned,
+)
 from .test_entities import _ac_device, _coordinator
 
 DM_PRODUCT_ID = "00000000000000000000000082af0000"
@@ -263,13 +268,13 @@ def test_protection_conditions(errcode, flood, refrigerant):
 def test_drying_mode_also_sets_high_fan_speed():
     """Selecting drying forces the high fan speed unless it is already set."""
     profile = get_product_profile(DM_PRODUCT_ID)
-    assert profile.plan_commands(_dehumidifier(), {DM_MODE: 5}) == [
+    assert planned(profile, _dehumidifier(), {DM_MODE: 5}) == [
         {DM_MODE: 5, DM_FAN_SPEED: 5}
     ]
-    assert profile.plan_commands(_dehumidifier(**{DM_FAN_SPEED: 5}), {DM_MODE: 5}) == [
+    assert planned(profile, _dehumidifier(**{DM_FAN_SPEED: 5}), {DM_MODE: 5}) == [
         {DM_MODE: 5}
     ]
-    assert profile.plan_commands(_dehumidifier(), {DM_MODE: 1}) == [{DM_MODE: 1}]
+    assert planned(profile, _dehumidifier(), {DM_MODE: 1}) == [{DM_MODE: 1}]
 
 
 @pytest.mark.parametrize(
@@ -295,7 +300,7 @@ def test_blocked_commands_follow_the_app(params, command, reason):
     profile = get_product_profile(DM_PRODUCT_ID)
     device = _dehumidifier(**params)
     if reason is None:
-        assert profile.plan_commands(device, command) == [command]
+        assert planned(profile, device, command) == [command]
         return
     with pytest.raises(CommandRefusedError) as err:
         profile.plan_commands(device, command)
@@ -456,4 +461,29 @@ async def test_fan_select_follows_support_and_reports_unknown(hass):
         if entity.entity_description.key == "filter_needs_cleaning"
     )
     assert filter_sensor.is_on is None
+    _unload(entry)
+
+
+async def test_offline_start_waits_for_reported_support(hass):
+    """Optional controls are decided by the unit, not by an empty snapshot."""
+    offline = _dehumidifier()
+    offline.update(state=0, params={})
+    coordinator = _coordinator(hass, offline)
+    entry = SimpleNamespace(runtime_data=coordinator, async_on_unload=MagicMock())
+    switches, selects = MagicMock(), MagicMock()
+    await switch_platform.async_setup_entry(hass, entry, switches)
+    await select_platform.async_setup_entry(hass, entry, selects)
+    switches.assert_not_called()
+    selects.assert_not_called()
+
+    coordinator._state.reconcile(
+        [_dehumidifier(**{DM_SUPPORT: "080202"})],
+        complete=True,
+        scan_revision=coordinator._state.revision,
+    )
+    coordinator._publish_devices()
+    assert [e.entity_description.key for e in switches.call_args.args[0]] == [
+        DM_WATER_PUMP
+    ]
+    assert selects.call_args.args[0][0].options == ["low"]
     _unload(entry)

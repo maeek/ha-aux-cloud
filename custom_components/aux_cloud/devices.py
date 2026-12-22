@@ -376,6 +376,15 @@ class DeviceType(StrEnum):
 
 
 @dataclass(frozen=True, slots=True)
+class PlannedWrite:
+    """One cloud write of a planned command."""
+
+    values: dict[str, Any]
+    # A failed best-effort write does not stop the writes after it.
+    best_effort: bool = False
+
+
+@dataclass(frozen=True, slots=True)
 class ProductProfile:
     """Capabilities and quirks for an AUX product family."""
 
@@ -421,14 +430,15 @@ class ProductProfile:
 
     def read_param(self, params: Mapping[str, Any], param: str) -> Any:
         """Return a control's value, decoding it when the unit reports a frame."""
-        value = params.get(param)
-        if value is None and self.device_type is DeviceType.HEAT_PUMP:
-            return _read_heat_pump_frame(params, param)
-        return value
+        if self.device_type is DeviceType.HEAT_PUMP:
+            framed = _read_heat_pump_frame(params, param)
+            if framed is not None:
+                return framed
+        return params.get(param)
 
     def plan_commands(
         self, device: AuxDevice, values: Mapping[str, Any]
-    ) -> list[dict[str, Any]]:
+    ) -> list[PlannedWrite]:
         """Expand one requested change into the writes AC Freedom sends for it.
 
         Raises CommandRefusedError when the device's state does not allow it.
@@ -439,7 +449,7 @@ class ProductProfile:
             return _plan_dehumidifier_commands(device, values)
         if self.device_type is DeviceType.HEAT_PUMP:
             return _plan_heat_pump_commands(device, values)
-        return [dict(values)]
+        return [PlannedWrite(dict(values))]
 
     def prepare_query(
         self, _device: AuxDevice, params: list[str]
@@ -504,6 +514,15 @@ class ProductProfile:
         if self.device_type is DeviceType.DEHUMIDIFIER:
             return _invalid_dehumidifier_command_parameter(self, values)
         return None
+
+    def capabilities_known(self, device: Mapping[str, Any]) -> bool:
+        """Return whether a unit has answered which optional controls it has."""
+        if self.device_type is not DeviceType.DEHUMIDIFIER:
+            return True
+        # Support is queried just before the error code in every scan, so an error
+        # code without a support bitmap means the unit does not report one.
+        params = device.get("params", {})
+        return DM_SUPPORT in params or DM_ERROR_CODE in params
 
     def supports_param(self, device: Mapping[str, Any], param: str) -> bool:
         """Return whether a unit reports support for an optional parameter."""
@@ -823,7 +842,7 @@ def _dehumidifier_refusal(params: Mapping[str, Any], param: str) -> str | None:
 
 def _plan_dehumidifier_commands(
     device: AuxDevice, values: Mapping[str, Any]
-) -> list[dict[str, Any]]:
+) -> list[PlannedWrite]:
     """Apply AC Freedom's dehumidifier rules to one requested change."""
     params = device.get("params", {})
     for param in values:
@@ -837,13 +856,17 @@ def _plan_dehumidifier_commands(
         # Drying runs at high fan speed. AC Freedom sends the speed as the hex
         # string "05" here; the integer matches its fan-speed command.
         command[DM_FAN_SPEED] = DM_FAN_HIGH
-    return [command]
+    return [PlannedWrite(command)]
 
 
 def _heat_pump_frame(params: Mapping[str, Any], param: str) -> bytes | None:
-    """Return the frame carrying a control, unless the unit reports it plainly."""
+    """Return the frame carrying a control on units that use one.
+
+    Units answering with key_states use frames; a plain value there is only left
+    over from a command sent before the frame was known.
+    """
     frame = HP_CONTROL_FRAMES.get(param)
-    if frame is None or params.get(param) is not None:
+    if frame is None or (params.get(param) is not None and HP_KEY_STATES not in params):
         return None
     raw = _hex_bytes(params.get(frame))
     return raw if raw is not None and len(raw) > 1 else None
@@ -861,7 +884,7 @@ def _read_heat_pump_frame(params: Mapping[str, Any], param: str) -> int | None:
 
 def _plan_heat_pump_commands(
     device: AuxDevice, values: Mapping[str, Any]
-) -> list[dict[str, Any]]:
+) -> list[PlannedWrite]:
     """Write controls through their frame on units that report one."""
     params = device.get("params", {})
     command: dict[str, Any] = {}
@@ -874,7 +897,7 @@ def _plan_heat_pump_commands(
         command[HP_CONTROL_FRAMES[param]] = bytes(
             [int(bool(value)), level, *raw[2:]]
         ).hex()
-    return [command]
+    return [PlannedWrite(command)]
 
 
 def heat_pump_energy(params: Mapping[str, Any], counter: str) -> int | None:
@@ -998,20 +1021,24 @@ def _ends_anti_freeze(values: Mapping[str, Any]) -> bool:
 
 def _plan_anti_freeze_commands(
     device: AuxDevice, values: Mapping[str, Any]
-) -> list[dict[str, Any]]:
+) -> list[PlannedWrite]:
     """Apply AC Freedom's 8°C heating rules to one requested change."""
     params = device.get("params", {})
-    active = is_anti_freeze_active(params)
+    # Without reported support there is no switch to leave 8°C heating with.
+    active = supports_anti_freeze(params) and is_anti_freeze_active(params)
     if AC_INDOOR_FUNC4 in values:
         if active or not is_anti_freeze_active(values):
-            return [dict(values)]
+            return [PlannedWrite(dict(values))]
         if params.get(AC_POWER) != 1 or params.get(AUX_MODE) != AC_MODE_HEATING:
             raise CommandRefusedError("anti_freeze_requires_heat")
         if params.get(AC_POWER_LIMIT_SWITCH) == 1:
             raise CommandRefusedError("anti_freeze_power_limit")
-        return [dict(values), dict(ANTI_FREEZE_START_PARAMS)]
+        return [
+            PlannedWrite(dict(values)),
+            PlannedWrite(dict(ANTI_FREEZE_START_PARAMS)),
+        ]
     if not active:
-        return [dict(values)]
+        return [PlannedWrite(dict(values))]
     if _ends_anti_freeze(values) and (
         leave := encode_anti_freeze_command(params, False)
     ):
@@ -1022,10 +1049,14 @@ def _plan_anti_freeze_commands(
                 device, AC_ANTI_FREEZE_EXIT_TEMPERATURE_C
             )
         )
-        return [leave, {**restore, **values}]
+        # Turning the unit off must not depend on the frame being accepted.
+        return [
+            PlannedWrite(dict(leave), best_effort=True),
+            PlannedWrite({**restore, **values}),
+        ]
     if any(param in values for param in ANTI_FREEZE_LOCKED_PARAMS):
         raise CommandRefusedError("anti_freeze_active")
-    return [dict(values)]
+    return [PlannedWrite(dict(values))]
 
 
 def is_v3_heat_pump(device: Mapping[str, Any]) -> bool:

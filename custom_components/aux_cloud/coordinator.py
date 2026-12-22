@@ -150,8 +150,15 @@ class AuxCloudCoordinator(DataUpdateCoordinator[CoordinatorData]):
             current = self.get_device_by_endpoint_id(endpoint_id)
             if current is None:
                 raise AuxApiError("AUX Cloud device is no longer available")
-            for command in get_device_profile(current).plan_commands(current, params):
-                await self._async_send_device_command(endpoint_id, command)
+            for write in get_device_profile(current).plan_commands(current, params):
+                try:
+                    await self._async_send_device_command(endpoint_id, write.values)
+                except AuxApiError as exc:
+                    if not write.best_effort:
+                        raise
+                    _LOGGER.warning(
+                        "AUX Cloud rejected a preparatory command, continuing: %s", exc
+                    )
 
     async def _async_send_device_command(
         self, endpoint_id: str, params: dict[str, Any]
@@ -279,7 +286,7 @@ class AuxCloudCoordinator(DataUpdateCoordinator[CoordinatorData]):
         return self._state.data
 
     async def _async_refresh_energy(self) -> None:
-        """Refresh energy history for air conditioners after each inventory scan."""
+        """Refresh energy history after each inventory scan."""
         devices = self._state.devices
         endpoint_ids = {device["endpointId"] for device in devices}
         self._energy = {
@@ -289,7 +296,10 @@ class AuxCloudCoordinator(DataUpdateCoordinator[CoordinatorData]):
         }
         for device in devices:
             profile = get_device_profile(device)
-            if profile.device_type is not DeviceType.AIR_CONDITIONER:
+            if profile.device_type not in (
+                DeviceType.AIR_CONDITIONER,
+                DeviceType.DEHUMIDIFIER,
+            ):
                 continue
             endpoint_id = device["endpointId"]
             try:

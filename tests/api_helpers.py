@@ -33,6 +33,11 @@ def mock_heat_pump(ver: int = 3) -> dict:
     return device
 
 
+def planned(profile, device: dict, values: dict) -> list[dict]:
+    """Return the values of each write a profile plans for a command."""
+    return [write.values for write in profile.plan_commands(device, values)]
+
+
 class FakeInventorySession:
     """Fake HTTP client for inventory bootstrap tests."""
 

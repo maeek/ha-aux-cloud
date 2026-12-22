@@ -35,7 +35,7 @@ from custom_components.aux_cloud.devices import (
     supports_anti_freeze,
 )
 
-from .api_helpers import mock_device, mock_heat_pump
+from .api_helpers import mock_device, mock_heat_pump, planned
 
 
 def test_profiles_own_safe_query_plans_and_protocol_resolution():
@@ -233,6 +233,7 @@ def _anti_freeze_device(frame, **params):
     device["params"] = {
         AC_POWER: 1,
         AUX_MODE: AC_MODE_HEATING,
+        AC_SUPPORT_FUNC: "0000000004",
         AC_INDOOR_FUNC4: frame,
         **params,
     }
@@ -275,8 +276,8 @@ def test_running_anti_freeze_plans_exits_and_refuses_locked_controls(values, exp
             profile.plan_commands(device, values)
         assert err.value.translation_key == expected
     else:
-        assert profile.plan_commands(device, values) == expected
-    assert profile.plan_commands(_anti_freeze_device("10"), values) == [values]
+        assert planned(profile, device, values) == expected
+    assert planned(profile, _anti_freeze_device("10"), values) == [values]
 
 
 @pytest.mark.parametrize(
@@ -301,11 +302,19 @@ def test_starting_anti_freeze_needs_heating_and_resets_fan_and_sleep(params, exp
             profile.plan_commands(device, start)
         assert err.value.translation_key == expected
     else:
-        assert profile.plan_commands(device, start) == expected
+        assert planned(profile, device, start) == expected
 
 
 def test_profiles_without_function_frames_send_commands_unchanged():
     device = _anti_freeze_device("20")
     device["productId"] = f"{'0' * 24}c5510000"
     profile = get_product_profile(device["productId"])
-    assert profile.plan_commands(device, {AC_POWER: 0}) == [{AC_POWER: 0}]
+    assert planned(profile, device, {AC_POWER: 0}) == [{AC_POWER: 0}]
+
+
+def test_anti_freeze_rules_need_reported_support():
+    """A frame alone never locks a unit that has no 8°C switch to unlock it."""
+    device = _anti_freeze_device("2000", **{AC_SUPPORT_FUNC: "0000000000"})
+    profile = get_product_profile(device["productId"])
+    for values in ({AC_TEMPERATURE_TARGET: 220}, {AC_POWER: 0}):
+        assert planned(profile, device, values) == [values]

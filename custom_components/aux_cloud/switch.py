@@ -34,7 +34,12 @@ from .devices import (
     is_anti_freeze_active,
     supports_anti_freeze,
 )
-from .entity import BaseEntity, setup_dynamic_entities, supported_entity_descriptions
+from .entity import (
+    BaseEntity,
+    capabilities_known,
+    setup_dynamic_entities,
+    supported_entity_descriptions,
+)
 
 PARALLEL_UPDATES = 0
 
@@ -128,7 +133,13 @@ async def async_setup_entry(
             for description in supported_entity_descriptions(device, SWITCHES)
         ]
 
-    setup_dynamic_entities(entry, coordinator, async_add_entities, entities_for_device)
+    setup_dynamic_entities(
+        entry,
+        coordinator,
+        async_add_entities,
+        entities_for_device,
+        device_ready=capabilities_known,
+    )
 
     def anti_freeze_entities(device: AuxDevice) -> list[AuxAntiFreezeSwitchEntity]:
         if not supports_anti_freeze(device.get("params", {})):

@@ -20,7 +20,12 @@ from .devices import (
     HP_QUIET_MODE,
     dehumidifier_fan_speeds,
 )
-from .entity import BaseEntity, setup_dynamic_entities, supported_entity_descriptions
+from .entity import (
+    BaseEntity,
+    capabilities_known,
+    setup_dynamic_entities,
+    supported_entity_descriptions,
+)
 
 PARALLEL_UPDATES = 0
 
@@ -99,7 +104,13 @@ async def async_setup_entry(
             for description in supported_entity_descriptions(device, SELECTS)
         ]
 
-    setup_dynamic_entities(entry, coordinator, async_add_entities, entities_for_device)
+    setup_dynamic_entities(
+        entry,
+        coordinator,
+        async_add_entities,
+        entities_for_device,
+        device_ready=capabilities_known,
+    )
 
 
 class AuxSelectEntity(BaseEntity, SelectEntity):

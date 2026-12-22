@@ -42,6 +42,7 @@ from .devices import (
     AC_SWING_VERTICAL_ON,
     AC_TEMPERATURE_AMBIENT,
     AC_TEMPERATURE_TARGET,
+    AUX_ECOMODE,
     AUX_ECOMODE_OFF,
     AUX_ECOMODE_ON,
     AUX_MODE,
@@ -187,7 +188,7 @@ class AuxHeatPumpClimateEntity(BaseEntity, ClimateEntity):
     @property
     def preset_mode(self) -> str | None:
         """Return the current preset mode."""
-        value = self._get_device_params().get("ecomode")
+        value = self._read_param(AUX_ECOMODE)
         if value is None:
             return None
         if value:
